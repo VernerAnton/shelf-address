@@ -2,22 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookIcon, CameraIcon, ScanIcon, SiteIcon, TagIcon, TextScanIcon, TreeIcon } from "@/components/icons";
+import { BookIcon, CameraIcon, ChecklistIcon, ScanIcon, SiteIcon, TagIcon, TextScanIcon, TreeIcon } from "@/components/icons";
 
 const under = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
 /**
  * Two rows at the bottom, where the thumb rests (docs/spec-corrections.md §22):
  * the main tabs — Sections, Evaluate, Extract — and, while in Sections, its own
- * row just above them: Places, Scan, Catalog. Book pages (/copies) belong to
- * Sections too.
+ * row just above them: Places, Scan, Catalog, Lists (§37). Book pages
+ * (/copies) belong to Sections too.
  *
  * Extract has a row of its own as well (§30): BookOps on the left, Text
  * Extract on the right. The Extract tab itself still opens Text Extract, as
  * before — the camera on a phone, Saved texts on a computer.
  */
 const MAIN = [
-  { href: "/sections", label: "Sections", Icon: TreeIcon, area: ["/sections", "/scan", "/catalog", "/copies"] },
+  { href: "/sections", label: "Sections", Icon: TreeIcon, area: ["/sections", "/scan", "/catalog", "/lists", "/copies"] },
   { href: "/evaluate", label: "Evaluate", Icon: TagIcon, area: ["/evaluate", "/photo-log"] },
   { href: "/extract", label: "Extract", Icon: TextScanIcon, area: ["/extract"] },
 ] as const;
@@ -26,6 +26,7 @@ const SECTIONS = [
   { href: "/sections", label: "Places", Icon: SiteIcon },
   { href: "/scan", label: "Scan", Icon: ScanIcon },
   { href: "/catalog", label: "Catalog", Icon: BookIcon },
+  { href: "/lists", label: "Lists", Icon: ChecklistIcon },
 ] as const;
 
 const EXTRACT = [

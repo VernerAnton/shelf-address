@@ -973,3 +973,56 @@ listing.
   the front cover are in its hover text — it had wrapped onto two lines and
   pushed the text box down. A text read by the phone's own reader still says
   so in red ("check it"). The save icons explain themselves on hover too.
+
+## 36. A second ISBN (V34.5).
+
+Some books print two ISBNs (one per binding, say); only the first was kept.
+
+- The ISBN reading (§35) asks for every ISBN on the photo, one per line;
+  `isbnsInAnswer` (lib/isbn.ts) checks each, makes it ISBN-13 and keeps a
+  book number once — an old book's 10- and 13-digit forms of one ISBN count
+  once — at most two. The phone's barcode reader and the AI now run at the
+  same time: a barcode still shows at once, a second ISBN from the AI follows.
+- **Phone:** the second appears in its own field on the Extract title's line
+  (the heading moved into ExtractScreen for that); it can be corrected or
+  emptied (it goes). Emptying the first moves the second up.
+- **Computer:** with two, the ISBN button's space holds two half-height green
+  buttons, the second just below the first; nothing else moves. Each copies
+  its own number.
+- `saved_texts.isbn2` (migration 0014); only kept alongside a first, and
+  never the same number as the first.
+
+## 37. Lists: quick lists for the warehouses (V35).
+
+The shop fetches books from two nearby warehouses. The list of what to fetch
+is easy to copy on the computer; now it can be ticked off on the phone.
+Lists is the fourth item in the Sections row (Places · Scan · Catalog ·
+Lists).
+
+- **Computer:** the lists side by side, each a title (earlier titles offered)
+  and a text box, saved as typed. **Run** sends the list to the phone as
+  checkboxes, one per line (blank lines skipped; a leading bullet, number or
+  "[ ]" taken off). The computer's view stays a text box; a note says "Not
+  run yet", "On the phone as checkboxes ✓ · 1 of 5 ticked", or, edited after
+  Run, "Changed since Run — press Run again". Run again keeps the ticks of
+  the lines still there.
+- **Phone:** all the lists; open one (the ← All lists arrow goes back). Not
+  run, it's the same text box as the computer, with Run — a list whose Run
+  was forgotten is still there to read. Run, it's checkboxes (ticked ones
+  crossed out, they stay in place), and **Edit** where Run was opens the
+  text box again; Run there updates the computer's text too.
+- **Short-lived:** a list goes to **Deleted lists** 12 hours after its last
+  change (typing, Run, a tick); **Keep until** a day keeps it to the end of
+  that day (on Saturday for Monday's trip). Deleted lists (expired or
+  deleted by hand) are kept 30 days, each with **Restore**, which gives a
+  fresh 12 hours. Done lazily on each request — no scheduled job.
+- **No signal:** every change shows at once and is queued on the device
+  (IndexedDB `lists:outbox`, the lists in `lists:cache`), sent in order when
+  the connection is back. A tick names the Run it was made on, so a tick
+  from before a re-run can't land on a different line.
+- Two devices see each other's changes within ~5 seconds (polling while the
+  page is open, and on returning to it). Last change wins; typing that
+  hasn't been sent yet is never undone by a refresh.
+- `quick_lists` (migration 0015). Rules in lib/quick-lists-model.ts, shared
+  by the server (lib/quick-lists.ts, /api/lists) and the device
+  (lib/client/quick-lists.ts). Suite: e2e/e2e-lists.cjs.

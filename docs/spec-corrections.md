@@ -991,3 +991,38 @@ Some books print two ISBNs (one per binding, say); only the first was kept.
   its own number.
 - `saved_texts.isbn2` (migration 0014); only kept alongside a first, and
   never the same number as the first.
+
+## 37. Lists: quick lists for the warehouses (V35).
+
+The shop fetches books from two nearby warehouses. The list of what to fetch
+is easy to copy on the computer; now it can be ticked off on the phone.
+Lists is the fourth item in the Sections row (Places · Scan · Catalog ·
+Lists).
+
+- **Computer:** the lists side by side, each a title (earlier titles offered)
+  and a text box, saved as typed. **Run** sends the list to the phone as
+  checkboxes, one per line (blank lines skipped; a leading bullet, number or
+  "[ ]" taken off). The computer's view stays a text box; a note says "Not
+  run yet", "On the phone as checkboxes ✓ · 1 of 5 ticked", or, edited after
+  Run, "Changed since Run — press Run again". Run again keeps the ticks of
+  the lines still there.
+- **Phone:** all the lists; open one (the ← All lists arrow goes back). Not
+  run, it's the same text box as the computer, with Run — a list whose Run
+  was forgotten is still there to read. Run, it's checkboxes (ticked ones
+  crossed out, they stay in place), and **Edit** where Run was opens the
+  text box again; Run there updates the computer's text too.
+- **Short-lived:** a list goes to **Deleted lists** 12 hours after its last
+  change (typing, Run, a tick); **Keep until** a day keeps it to the end of
+  that day (on Saturday for Monday's trip). Deleted lists (expired or
+  deleted by hand) are kept 30 days, each with **Restore**, which gives a
+  fresh 12 hours. Done lazily on each request — no scheduled job.
+- **No signal:** every change shows at once and is queued on the device
+  (IndexedDB `lists:outbox`, the lists in `lists:cache`), sent in order when
+  the connection is back. A tick names the Run it was made on, so a tick
+  from before a re-run can't land on a different line.
+- Two devices see each other's changes within ~5 seconds (polling while the
+  page is open, and on returning to it). Last change wins; typing that
+  hasn't been sent yet is never undone by a refresh.
+- `quick_lists` (migration 0015). Rules in lib/quick-lists-model.ts, shared
+  by the server (lib/quick-lists.ts, /api/lists) and the device
+  (lib/client/quick-lists.ts). Suite: e2e/e2e-lists.cjs.

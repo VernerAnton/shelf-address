@@ -1,5 +1,5 @@
 // The bottom rows (docs/spec-corrections.md §22): Sections · Evaluate · Extract,
-// and Places · Scan · Catalog above them while in Sections; BookOps · Text
+// and Places · Scan · Catalog · Lists above them while in Sections; BookOps · Text
 // Extract above them while in Extract (§27).
 const { chromium, devices } = require(require("child_process").execSync("npm root -g").toString().trim() + "/playwright");
 let passed = 0; const failures = [];
@@ -54,7 +54,7 @@ const visible = (loc, t = 15000) => loc.first().waitFor({ state: "visible", time
 
   await main.getByRole("link", { name: "Sections" }).click();
   await page.waitForURL(/\/sections$/);
-  check("Sections row appears: Places, Scan, Catalog", (await labels(sub)) === "Places,Scan,Catalog", await labels(sub).catch(() => ""));
+  check("Sections row appears: Places, Scan, Catalog, Lists", (await labels(sub)) === "Places,Scan,Catalog,Lists", await labels(sub).catch(() => ""));
   check("on Places: Sections + Places marked", (await current(main)) === "Sections" && (await current(sub)) === "Places");
   check("Sections row sits just above the main row", await page.evaluate(() => {
     const s = document.querySelector("nav[aria-label=Sections]").getBoundingClientRect();
@@ -73,6 +73,13 @@ const visible = (loc, t = 15000) => loc.first().waitFor({ state: "visible", time
   await page.waitForURL(/\/catalog$/);
   check("Catalog opens from the Sections row", await visible(page.getByRole("heading", { name: "Catalog" })));
   check("on Catalog: Sections + Catalog marked", (await current(main)) === "Sections" && (await current(sub)) === "Catalog");
+
+  // Lists (§37), the fourth in the Sections row.
+  await sub.getByRole("link", { name: "Lists" }).click();
+  await page.waitForURL(/\/lists$/);
+  check("Lists opens from the Sections row", await visible(page.getByRole("heading", { name: "Lists" })));
+  check("on Lists: Sections + Lists marked", (await current(main)) === "Sections" && (await current(sub)) === "Lists");
+  check("Lists' end clear of both rows", await clearOfRows());
 
   await page.goto("/sections/r2");
   check("inside a place: still Sections + Places", (await current(main)) === "Sections" && (await current(sub)) === "Places");

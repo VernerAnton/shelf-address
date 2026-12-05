@@ -38,6 +38,7 @@ bash e2e/serve.sh places             # just start it, to poke at by hand (stop: 
 | e2e-saved-texts | Saved texts: phone to computer, corrections on either, Copy/Download/Done/Delete, offline, layouts |
 | e2e-bookops | BookOps: the Extract tab's two options, camera (Space, stop/start), barcode, databases and AI filling in, typed text kept, photos added to an open book, same-ISBN tags, price check links, web store (stand-in), phone as the ISBN scanner and the camera (Needs photos, back-cover photos), computer camera off by default |
 | e2e-nav | the bottom rows |
+| e2e-lists | Lists: computer to phone, Run / Run again, ticks (offline too), Edit on the phone, 12 hours, Keep until, Deleted lists |
 | e2e-launch | installed app opening on Evaluate |
 | e2e-update | update prompt, service worker, offline pages |
 

@@ -317,11 +317,17 @@ const t = suite();
   check("phone: a live barcode scanner, no desktop camera column", await visible(page.getByRole("region", { name: "Camera scanner" })) && (await page.getByRole("region", { name: "Camera", exact: true }).count()) === 0);
   const phoneList = page.getByRole("region", { name: "Sent to the computer" });
   check("phone: the barcode in view is sent by itself", await visible(phoneList.getByText(/ISBN 978-951036686-8/), 30000));
-  check("…already in the queue: says another copy was added", await visible(phoneList.getByText(/Already in the queue — added another copy/), 15000));
-  check("…no database knows it: says so", await visible(phoneList.getByText("No title found — add it on the computer"), 20000));
+  check("…already in the queue: says another copy was added", await visible(phoneList.getByText(/Already in the queue — added another copy/), 30000));
+  check("…no database knows it: says so", await visible(phoneList.getByText("No title found — add it on the computer"), 60000));
   await sleep(3000);
   const scanned = rows().filter((r) => r.isbn13 === "9789510366868");
   check("one book per scan, not one per camera frame", rows().length === before + 1 && scanned.length === 2, JSON.stringify(scanned.map((r) => r.id)));
+  // This test's camera shows that barcode all the time. 15 s after photos the phone takes it as a
+  // new scan (as it should: a real phone has moved on to the next book by then), so on a busy test
+  // machine later steps can see extra copies of it. They're counted apart: `books()` leaves them out.
+  const scannedIds = new Set(scanned.map((r) => r.id));
+  const rescans = () => rows().filter((r) => r.isbn13 === "9789510366868" && !scannedIds.has(r.id));
+  const books = () => rows().filter((r) => !(r.isbn13 === "9789510366868" && !scannedIds.has(r.id)));
   const fresh = scanned.find((r) => !r.front_photo);
   check("…stored: ISBN from the barcode, no photos, nothing for the AI", fresh && fresh.isbn_source === "barcode" && fresh.back_photo === null && fresh.ai_status === "none" && fresh.lookup_status === "not_found", JSON.stringify(fresh));
   check("computer: the scanned book appears without reloading", await visible(pc.getByRole("region", { name: "To do" }).getByRole("heading", { name: `To do (${before + 1})` }), 15000));
@@ -350,12 +356,14 @@ const t = suite();
   await shutter.click();
   await until(async () => /^2 of 2/.test(await stepText()));
   await ai("book=plain");
+  const photosSentAt = Date.now();
   await shutter.click();
   check("front taken: the camera closes, both sent to the listing, the scanner back on", await until(() => { const r = rows().find((x) => x.id === fresh.id); return r.front_photo && r.back_photo; }) && await gone(taking, 10000) && await visible(page.getByRole("region", { name: "Camera scanner" }).getByText(/Point at the barcode/), 15000));
   book = await until(() => { const r = rows().find((x) => x.id === fresh.id); return r.ai_status === "done" ? r : null; });
-  check("…the AI read them: text filled in, its title too (no database knew it)", book && book.description === AI_TEXT && book.title === "Tuntematon sotilas" && book.title_source === "ai" && rows().length === before + 1, JSON.stringify(book));
+  check("…the AI read them: text filled in, its title too (no database knew it)", book && book.description === AI_TEXT && book.title === "Tuntematon sotilas" && book.title_source === "ai" && books().length === before + 1, JSON.stringify(book));
   await sleep(4000);
-  check("…the scanner, back on and still seeing that book, doesn't add it again", rows().length === before + 1, String(rows().length - before));
+  // While the phone ignores it (15 s after the photos), the barcode still in view adds nothing.
+  check("…the scanner, back on and still seeing that book, doesn't add it again", books().length === before + 1 && rescans().every((r) => Date.parse(r.created_at) > photosSentAt + 14000), JSON.stringify(rescans().map((r) => r.created_at)));
   check("…and it's off the Needs photos list", await until(async () => (await needsPhotos.getByRole("button", { name: /ISBN 978-951036686-8/ }).count()) === 0));
   await pc.getByRole("region", { name: "To do" }).getByRole("button", { name: /Tuntematon sotilas/ }).first().click();
   check("computer: the phone's photos and text show on the listing", await until(async () => (await bookBox.getByLabel("Description").inputValue()) === AI_TEXT) && await until(() => photos.locator("img").count().then((n) => n === 2)));
@@ -363,6 +371,8 @@ const t = suite();
   check("…cut to the dotted frame: the photos have its shape", shapes && shapes.every((a) => Math.abs(a - frameAspect) < 0.03), JSON.stringify({ shapes, frameAspect }));
 
   // No barcode: the back cover photographed on the phone is the book, and its back cover.
+  const pkButtons = pc.getByRole("region", { name: "To do" }).getByRole("button", { name: /Pääkallokehrääjä/ });
+  const pkBefore = await pkButtons.count();
   await ai("book=isbn");
   await page.getByRole("button", { name: "No barcode? Photograph the back cover" }).click();
   check("no barcode: the camera for one photo, the back cover", await visible(taking.getByText("New listing — a book without a barcode")) && /^Photo Back cover/.test(await stepText()));
@@ -372,18 +382,19 @@ const t = suite();
   await (await chooser).setFiles(await cover(page, ["Jännitysromaani."], "#efe6d2"));
   check("…the camera app's photo is used, and the camera closes", await gone(taking, 15000));
   check("phone: back cover sent; the AI's ISBN gives the title", await visible(phoneList.getByText("Pääkallokehrääjä"), 90000) && await visible(phoneList.getByText(/ISBN 978-951023076-3/), 60000));
-  book = await until(() => { const r = rows().at(-1); return rows().length === before + 2 && r.ai_status === "done" && r.lookup_status === "found" ? r : null; }, 60000);
+  book = await until(() => { const r = books().at(-1); return books().length === before + 2 && r.ai_status === "done" && r.lookup_status === "found" ? r : null; }, 60000);
   check("phone: that listing is under Needs photos, front still needed", await visible(page.getByRole("region", { name: "Needs photos" }).getByRole("button", { name: /Pääkallokehrääjä.*Front cover still needed/s }), 15000));
-  check("…stored: the photo as the back cover, ISBN read by the AI (10 digits, made 13), title from the database", book && book.back_photo && !book.front_photo && book.isbn13 === "9789510230763" && book.isbn_source === "ai" && book.title_source === "finna" && book.description_source === "ai", JSON.stringify(book ?? { expected: before + 2, rows: rows().slice(-3) }));
+  check("…stored: the photo as the back cover, ISBN read by the AI (10 digits, made 13), title from the database", book && book.back_photo && !book.front_photo && book.isbn13 === "9789510230763" && book.isbn_source === "ai" && book.title_source === "finna" && book.description_source === "ai", JSON.stringify(book ?? { expected: before + 2, rows: books().slice(-3) }));
   if (!book) throw new Error("the no-barcode book wasn't stored as expected (see the check above)");
-  await visible(pc.getByRole("region", { name: "To do" }).getByRole("heading", { name: `To do (${before + 2})` }), 15000);
-  await pc.getByRole("region", { name: "To do" }).getByRole("button").first().click();
+  // The newest Pääkallokehrääjä is this one (newest first; a re-scan of the other book has no title).
+  await until(() => pkButtons.count().then((n) => n > pkBefore));
+  await pkButtons.first().click();
   check("computer: opened, its ISBN marked as read by the AI", await visible(bookBox.getByText(/ISBN 978-951023076-3/)) && await visible(bookBox.getByText("AI read it · check")));
   check("…the camera asks only for the front cover", /Photos for: Pääkallokehrääjä/i.test(await cameraTitle()) && (await camera.getByRole("list", { name: "Pictures of this book" }).getByRole("listitem").allInnerTexts()).join("|").replace(/\s+/g, " ").trim() === "Still needed Front cover");
   const backKey = book.back_photo;
   await pc.getByRole("heading", { name: "BookOps" }).click();
   await pc.keyboard.press("Space");
-  check("one picture: the front added to that book", await until(() => { const r = rows().find((x) => x.id === book.id); return r.front_photo && r.back_photo === backKey; }) && rows().length === before + 2);
+  check("one picture: the front added to that book", await until(() => { const r = rows().find((x) => x.id === book.id); return r.front_photo && r.back_photo === backKey; }) && books().length === before + 2);
   check("…the camera is back to new books", await until(async () => /new book/i.test(await cameraTitle())));
 
   // Stops by itself after 10 minutes without a picture.

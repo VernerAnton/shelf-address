@@ -190,6 +190,8 @@ export function useQuickLists() {
     lists: (all ?? []).filter((l) => !l.deletedAt).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
     deleted: (all ?? []).filter((l) => l.deletedAt).sort((a, b) => (a.deletedAt! < b.deletedAt! ? 1 : -1)),
     waiting: ops.length,
+    /** Lists with changes not yet on the server. */
+    pending: new Set(ops.map((op) => (op.kind === "create" ? op.list.id : op.id))),
     offline,
     problem,
     create: (title = ""): string => {

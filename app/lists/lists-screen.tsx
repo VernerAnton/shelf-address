@@ -121,7 +121,7 @@ export function ListsScreen() {
           All lists
         </button>
         {opened ? (
-          <PhoneList key={opened.id} list={opened} now={now} autoFocus={focusId === opened.id} onChange={(p) => store.change(opened.id, p)} />
+          <PhoneList key={opened.id} list={opened} now={now} pending={store.pending.has(opened.id)} autoFocus={focusId === opened.id} onChange={(p) => store.change(opened.id, p)} />
         ) : (
           <p className={QUIET}>This list isn&apos;t here any more — it may have been deleted. Deleted lists are under All lists.</p>
         )}
@@ -150,7 +150,7 @@ export function ListsScreen() {
         <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
           {store.lists.map((list) => (
             <section key={list.id} aria-label={titleOf(list)} className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-3">
-              <ListEditor list={list} now={now} autoFocus={focusId === list.id} onChange={(p) => store.change(list.id, p)} tall />
+              <ListEditor list={list} now={now} pending={store.pending.has(list.id)} autoFocus={focusId === list.id} onChange={(p) => store.change(list.id, p)} tall />
             </section>
           ))}
         </div>
@@ -187,6 +187,7 @@ export function ListsScreen() {
 function ListEditor({
   list,
   now,
+  pending,
   onChange,
   autoFocus,
   tall = false,
@@ -195,6 +196,8 @@ function ListEditor({
 }: {
   list: QuickList;
   now: number;
+  /** Changes of this list not on the server yet. */
+  pending: boolean;
   onChange: (patch: ListPatch) => void;
   autoFocus?: boolean;
   tall?: boolean;
@@ -204,6 +207,15 @@ function ListEditor({
   const state = runState(list);
   const ticked = list.runText === null ? 0 : list.ticks.length;
   const runItems = list.runText === null ? 0 : itemsOf(list.runText).length;
+  // Run answers on the button itself (V35.1): "Sending…" at once, then green "✓ Sent to the phone"
+  // once the server has it (without signal it stays "Sending…" until it does).
+  const [ran, setRan] = useState(false);
+  const sent = ran && !pending;
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setRan(false), 2200);
+    return () => clearTimeout(t);
+  }, [sent]);
   return (
     <>
       <input
@@ -235,11 +247,12 @@ function ListEditor({
           type="button"
           onClick={() => {
             onChange({ run: true });
+            setRan(true);
             onRun?.();
           }}
-          className={`${BUTTON} min-w-28 flex-1 bg-accent text-accent-contrast`}
+          className={`${BUTTON} min-w-28 flex-1 transition-colors ${sent ? "animate-pop bg-isbn text-isbn-contrast" : "bg-accent text-accent-contrast"}`}
         >
-          {state === "changed" ? "Run again" : "Run"}
+          {ran ? (sent ? "✓ Sent to the phone" : "Sending…") : state === "changed" ? "Run again" : "Run"}
         </button>
         {extra}
       </div>
@@ -286,13 +299,14 @@ function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChan
 }
 
 /** One list on the phone: checkboxes once it's run, the text box until then (and while editing). */
-function PhoneList({ list, now, onChange, autoFocus }: { list: QuickList; now: number; onChange: (patch: ListPatch) => void; autoFocus: boolean }) {
+function PhoneList({ list, now, pending, onChange, autoFocus }: { list: QuickList; now: number; pending: boolean; onChange: (patch: ListPatch) => void; autoFocus: boolean }) {
   const [editing, setEditing] = useState(false);
   if (list.runText === null || editing) {
     return (
       <ListEditor
         list={list}
         now={now}
+        pending={pending}
         autoFocus={autoFocus}
         onChange={onChange}
         onRun={() => setEditing(false)}

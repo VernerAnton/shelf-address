@@ -67,6 +67,9 @@ const t = suite();
 
   // --- Run on the computer: checkboxes on the phone.
   await x.getByRole("button", { name: "Run" }).click();
+  // The button answers (V35.1): green "✓ Sent to the phone" once the server has it, then Run again.
+  check("Run: the button says it was sent", await visible(x.getByRole("button", { name: "✓ Sent to the phone" }), 10000));
+  check("…then goes back to Run", await visible(x.getByRole("button", { name: "Run", exact: true }), 10000));
   check("computer after Run: on the phone", await visible(x.getByText(/On the phone as checkboxes ✓ · 0 of 3 ticked/)));
   check("computer after Run: still the text box", (await x.getByLabel("List", { exact: true }).inputValue()).startsWith("- Tuntematon sotilas"));
   check("phone turns to checkboxes by itself", await visible(page.getByRole("checkbox"), 15000));

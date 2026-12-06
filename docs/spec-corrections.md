@@ -1005,7 +1005,9 @@ Lists).
   "[ ]" taken off). The computer's view stays a text box; a note says "Not
   run yet", "On the phone as checkboxes ✓ · 1 of 5 ticked", or, edited after
   Run, "Changed since Run — press Run again". Run again keeps the ticks of
-  the lines still there.
+  the lines still there. The Run button answers itself (V35.1): "Sending…"
+  at once, then green "✓ Sent to the phone" with a short pop once the server
+  has it, and back to Run after ~2 s.
 - **Phone:** all the lists; open one (the ← All lists arrow goes back). Not
   run, it's the same text box as the computer, with Run — a list whose Run
   was forgotten is still there to read. Run, it's checkboxes (ticked ones

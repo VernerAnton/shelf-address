@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPatch, carryTicks, expiresAt, firstPosition, inOrder, itemsOf, keptForever, newList, positionFor, runState } from "./quick-lists-model";
+import { applyPatch, carryTicks, expiresAt, firstPosition, inOrder, itemsOf, keptForever, newList, oneLine, positionFor, split } from "./quick-lists-model";
 
 const T0 = "2026-12-05T10:00:00.000Z";
 const T1 = "2026-12-05T11:00:00.000Z";
@@ -29,40 +29,45 @@ describe("carryTicks", () => {
   });
 });
 
-describe("applyPatch", () => {
-  const base = () => newList("list-0001", T0, "X list", "one\ntwo\nthree");
+describe("to-dos (V37)", () => {
+  const base = () => newList("list-0001", T0, "X list");
+  const texts = (xs: { text: string }[]) => xs.map((x) => x.text).join("|");
 
-  it("isn't on the phone until run; Run sends the text", () => {
-    const list = base();
-    expect(runState(list)).toBe("not-run");
-    const run = applyPatch(list, { run: true }, T1);
-    expect(run.runText).toBe("one\ntwo\nthree");
-    expect(run.runAt).toBe(T1);
-    expect(runState(run)).toBe("on-phone");
-    expect(runState(applyPatch(run, { text: "one\ntwo" }, T2))).toBe("changed");
+  it("a to-do is one line: pasted line breaks become spaces, no empty lines", () => {
+    expect(oneLine("  Tuntematon sotilas\n\n  Väinö Linna\r\nWSOY 1954  ")).toBe("Tuntematon sotilas Väinö Linna WSOY 1954");
   });
 
-  it("ticks belong to their Run: a tick from an earlier one is ignored", () => {
-    let list = applyPatch(base(), { run: true }, T1);
-    list = applyPatch(list, { tick: { runAt: T1, index: 1, checked: true } }, T1);
-    expect(list.ticks).toEqual([1]);
-    list = applyPatch(list, { tick: { runAt: T0, index: 0, checked: true } }, T2);
-    expect(list.ticks).toEqual([1]);
-    list = applyPatch(list, { tick: { runAt: T1, index: 1, checked: false } }, T2);
-    expect(list.ticks).toEqual([]);
+  it("adds at the end; the same id twice (a resend) adds once; empty is refused", () => {
+    let list = applyPatch(base(), { add: { id: "item-0001", text: "Kalevala" } }, T1);
+    list = applyPatch(list, { add: { id: "item-0002", text: "Kotiliesi\n1956" } }, T1);
+    list = applyPatch(list, { add: { id: "item-0001", text: "Kalevala" } }, T1);
+    expect(texts(split(list).todo)).toBe("Kalevala|Kotiliesi 1956");
+    expect(() => applyPatch(list, { add: { id: "item-0003", text: " \n " } }, T1)).toThrow();
   });
 
-  it("running again keeps the ticks of unchanged lines", () => {
-    let list = applyPatch(base(), { run: true }, T1);
-    list = applyPatch(list, { tick: { runAt: T1, index: 1, checked: true } }, T1);
-    list = applyPatch(list, { text: "zero\none\ntwo\nthree" }, T2);
-    expect(list.ticks).toEqual([1]); // the phone still shows the old Run
-    list = applyPatch(list, { run: true }, T2);
-    expect(list.ticks).toEqual([2]); // "two" is now third
+  it("done goes to Done (newest first); undone comes back at the end", () => {
+    let list = base();
+    for (const [id, text] of [["item-0001", "a"], ["item-0002", "b"], ["item-0003", "c"]]) list = applyPatch(list, { add: { id, text } }, T0);
+    list = applyPatch(list, { done: { id: "item-0001", done: true } }, T1);
+    list = applyPatch(list, { done: { id: "item-0002", done: true } }, T2);
+    expect(texts(split(list).todo)).toBe("c");
+    expect(texts(split(list).done)).toBe("b|a");
+    list = applyPatch(list, { done: { id: "item-0001", done: false } }, T2);
+    expect(texts(split(list).todo)).toBe("c|a");
+  });
+
+  it("edits and removes; a change to a to-do that's gone is let go", () => {
+    let list = applyPatch(base(), { add: { id: "item-0001", text: "Kalevla" } }, T0);
+    list = applyPatch(list, { edit: { id: "item-0001", text: "Kalevala" } }, T1);
+    expect(texts(list.items)).toBe("Kalevala");
+    expect(() => applyPatch(list, { edit: { id: "item-0001", text: "" } }, T1)).toThrow(/delete it instead/);
+    list = applyPatch(list, { remove: { id: "item-0001" } }, T1);
+    expect(list.items).toEqual([]);
+    expect(applyPatch(list, { done: { id: "item-0001", done: true } }, T2).items).toEqual([]);
   });
 
   it("any change restarts the 12 hours; Keep until can make it longer", () => {
-    const list = applyPatch(base(), { title: "Y list" }, T1);
+    const list = applyPatch(newList("list-0001", T0, "X list"), { title: "Y list" }, T1);
     expect(expiresAt(list)).toBe("2026-12-05T23:00:00.000Z");
     const kept = applyPatch(list, { keepUntil: "2026-12-07T21:59:59.999Z" }, T1);
     expect(expiresAt(kept)).toBe("2026-12-07T21:59:59.999Z");
@@ -71,7 +76,7 @@ describe("applyPatch", () => {
   });
 
   it("Don't expire: never runs out; unticked, back to 12 hours from then", () => {
-    const kept = applyPatch(base(), { keepForever: true }, T1);
+    const kept = applyPatch(newList("list-0001", T0, "X list"), { keepForever: true }, T1);
     expect(keptForever(kept)).toBe(true);
     expect(expiresAt(kept) > "9000").toBe(true);
     const back = applyPatch(kept, { keepForever: false }, T2);
@@ -81,18 +86,19 @@ describe("applyPatch", () => {
   });
 
   it("refuses Keep until too far ahead", () => {
-    expect(() => applyPatch(base(), { keepUntil: "2027-06-01T00:00:00.000Z" }, T1)).toThrow(/at most/);
+    expect(() => applyPatch(newList("list-0001", T0, "X list"), { keepUntil: "2027-06-01T00:00:00.000Z" }, T1)).toThrow(/at most/);
   });
 
   it("a deleted list takes no changes until restored; restoring gives it a fresh 12 hours", () => {
-    const deleted = applyPatch(applyPatch(base(), { keepUntil: "2026-12-07T21:59:59.999Z" }, T0), { delete: true }, T1);
+    const withItem = applyPatch(newList("list-0001", T0, "X list"), { add: { id: "item-0001", text: "Kalevala" } }, T0);
+    const deleted = applyPatch(applyPatch(withItem, { keepUntil: "2026-12-07T21:59:59.999Z" }, T0), { delete: true }, T1);
     expect(deleted.deletedAt).toBe(T1);
     expect(deleted.deletedReason).toBe("deleted");
-    expect(() => applyPatch(deleted, { text: "x" }, T2)).toThrow(/deleted/);
+    expect(() => applyPatch(deleted, { title: "x" }, T2)).toThrow(/deleted/);
     const back = applyPatch(deleted, { restore: true }, T2);
     expect(back.deletedAt).toBeNull();
     expect(back.keepUntil).toBeNull();
-    expect(back.text).toBe("one\ntwo\nthree");
+    expect(back.items.map((i) => i.text)).toEqual(["Kalevala"]);
     expect(expiresAt(back)).toBe("2026-12-06T00:00:00.000Z");
   });
 });

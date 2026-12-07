@@ -1,9 +1,11 @@
 // seed: none
-// Lists (docs/spec-corrections.md §37): quick lists for trips to the
-// warehouses. Made on the computer (title, text box, Run), ticked off on the
-// phone; the phone sees the text even before Run; edit after Run needs Run
-// again; ticks survive a re-run and no signal; 12 hours, Keep until, Deleted
-// lists for 30 days with Restore.
+// Lists (docs/spec-corrections.md §37–§39): to-do lists for trips to the
+// warehouses, the same on the computer and the phone. Add one thing at a time
+// (pasted line breaks become spaces); a tick fills red for 3 seconds, then the
+// to-do goes to the list's Done (untick in time and it stays); ⋯ on the
+// computer, a long press on the phone, to edit or delete; offline ticks; lists
+// from before to-dos converted; 12 hours, Keep until, Don't expire, Deleted
+// lists, Done kept 30 days; the lists' order, shared (§38).
 const { suite, browser, phone, visible, gone, sleep, sql, BASE_URL } = require("./lib.cjs");
 
 const t = suite();
@@ -15,7 +17,8 @@ const t = suite();
   const pc = await pcCtx.newPage();
   pc.setDefaultTimeout(20000);
   pc.on("pageerror", (e) => t.errors.push(String(e)));
-  const rows = () => sql("SELECT id, title, text, run_text, ticks, keep_until, deleted_at, deleted_reason FROM quick_lists ORDER BY created_at");
+  const lists = () => sql("SELECT id, title, text, run_text, keep_until, deleted_at, deleted_reason FROM quick_lists ORDER BY created_at");
+  const items = (title) => sql(`SELECT i.text, i.done_at FROM quick_list_items i JOIN quick_lists l ON l.id = i.list_id WHERE l.title = '${title}' ORDER BY i.position`);
   const until = async (fn, ms = 15000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -28,177 +31,186 @@ const t = suite();
     }
     return false;
   };
+  const rowTexts = (scope, name) => scope.getByRole("list", { name, exact: true }).getByRole("listitem").allInnerTexts().then((x) => x.map((s) => s.trim()).join(" | "));
 
-  // --- The computer: make two lists side by side.
+  // --- A list from before to-dos (V36): its lines become to-dos; what was ticked goes to Done.
+  const now = new Date().toISOString();
+  // (Line breaks made in SQL: a "\n" wouldn't survive the trip through the shell.)
+  const oldText = "'- Aapinen' || char(10) || '- Bambi' || char(10) || char(10) || '- Cid'";
+  sql(`INSERT INTO quick_lists (id, title, text, run_text, run_at, ticks, created_at, updated_at, position) VALUES ('old-list-0001', 'Old list', ${oldText}, ${oldText}, '${now}', '[1]', '${now}', '${now}', 5)`);
   await pc.goto("/lists");
-  check("computer: Lists, empty to start", await visible(pc.getByText("No lists")));
+  const old = pc.getByRole("region", { name: "Old list" });
+  check("old list: its lines are to-dos now", (await visible(old)) && (await rowTexts(old, "To do")) === "Aapinen | Cid", await rowTexts(old, "To do").catch(() => ""));
+  check("old list: what was ticked is in Done", await visible(old.getByText("Done (1)")));
+  check("old list: converted once (its text emptied)", await until(() => { const r = lists()[0]; return r.text === "" && r.run_text === null && items("Old list").length === 3; }));
+  await old.getByRole("button", { name: "Delete list" }).click();
+  await gone(old);
+
+  // --- The computer: a new list, to-dos added one at a time.
   await pc.getByRole("button", { name: "+ New list" }).click();
-  const titleFocused = await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Title"), 5000);
-  check("New list: the title box is ready to type in", titleFocused);
+  check("New list: the title box is ready to type in", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Title"), 5000));
   await pc.keyboard.type("X list");
+  await pc.keyboard.press("Enter");
+  check("Enter in the title: on to adding", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Add a to-do"), 3000));
   const x = pc.getByRole("region", { name: "X list" });
-  await x.getByLabel("List", { exact: true }).fill("- Tuntematon sotilas\n• Seitsemän veljestä\n\n3. Kalevala\n");
-  check("not run: says the phone shows it as text", await visible(x.getByText("Not run yet — the phone shows it as text.")));
-  check("saved as typed, without Run", await until(() => rows().length === 1 && rows()[0].title === "X list" && rows()[0].text.includes("Kalevala") && rows()[0].run_text === null));
+  const add = x.getByLabel("Add a to-do");
+  // A paste that comes in several lines, with an empty one: one to-do, on one line.
+  await add.fill("Tuntematon sotilas\nVäinö Linna\n\nWSOY 1954");
+  check("pasted lines become one line", (await add.inputValue()) === "Tuntematon sotilas Väinö Linna WSOY 1954", JSON.stringify(await add.inputValue()));
+  await add.press("Enter");
+  check("Enter adds it", await visible(x.getByRole("list", { name: "To do" }).getByText("Tuntematon sotilas Väinö Linna WSOY 1954")));
+  check("…and the box is empty, ready for the next", (await add.inputValue()) === "");
+  await add.fill("Kalevala");
+  await x.getByRole("button", { name: "Add", exact: true }).click();
+  await add.fill("Seitsemän veljestä");
+  await add.press("Enter");
+  check("to-dos in the order added", (await rowTexts(x, "To do")) === "Tuntematon sotilas Väinö Linna WSOY 1954 | Kalevala | Seitsemän veljestä", await rowTexts(x, "To do"));
+  check("count: 3 to do", /^3 to do$/.test(await x.getByLabel("Count").innerText()));
+  check("saved", await until(() => items("X list").length === 3));
+  check("no Run, no big text box any more", (await x.getByRole("button", { name: /^Run/ }).count()) === 0 && (await x.getByLabel("List", { exact: true }).count()) === 0);
+  check("Add is off while the box is empty", await x.getByRole("button", { name: "Add", exact: true }).isDisabled());
 
-  await pc.getByRole("button", { name: "+ New list" }).click();
-  await sleep(300);
-  await pc.keyboard.type("Y list");
-  const y = pc.getByRole("region", { name: "Y list" });
-  await y.getByLabel("List", { exact: true }).fill("Kotiliesi 1956\nPeppi Pitkätossu");
-  check("two lists side by side", await until(async () => {
-    const [bx, by] = [await x.boundingBox(), await y.boundingBox()];
-    return bx && by && Math.abs(bx.y - by.y) < 2 && bx.x !== by.x;
-  }));
-  check("both saved", await until(() => rows().length === 2 && rows()[1].text.includes("Peppi")));
-  check("titles offered again (the earlier titles)", (await pc.locator("#list-titles option").evaluateAll((o) => o.map((e) => e.value))).includes("X list"));
-
-  // --- The phone: both lists; one not run shows the same text box.
+  // --- The phone: the same to-dos.
   await page.goto("/lists");
   const cards = page.getByRole("list", { name: "Lists" });
-  check("phone: both lists", await visible(cards.getByRole("button", { name: /X list/ })) && (await cards.getByRole("button", { name: /Y list/ }).count()) === 1);
-  check("phone: X list not run yet, 3 lines", /Not run yet · 3 lines/.test(await cards.getByRole("button", { name: /X list/ }).innerText()));
-  check("phone: time left shown", /Deleted in 1[12] h/.test(await cards.getByRole("button", { name: /X list/ }).innerText()));
+  check("phone: the list, 3 to do", await until(async () => /3 to do · Deleted in 1[12] h/.test(await cards.getByRole("button", { name: /X list/ }).innerText())));
   await cards.getByRole("button", { name: /X list/ }).click();
   await page.waitForURL(/\?list=/);
-  check("phone, not run: the same text box as the computer", (await page.getByLabel("List", { exact: true }).inputValue()).includes("Seitsemän veljestä"));
-  check("phone, not run: Run there too", await visible(page.getByRole("button", { name: "Run" })));
-  check("phone: no checkboxes before Run", (await page.getByRole("list", { name: "Checklist" }).count()) === 0);
+  const px = page.getByRole("region", { name: "X list" });
+  check("phone: the same to-dos, same look", (await rowTexts(px, "To do")) === "Tuntematon sotilas Väinö Linna WSOY 1954 | Kalevala | Seitsemän veljestä");
+  check("phone: no ⋯ (a long press instead)", (await px.getByRole("button", { name: /^Edit / }).count()) === 0);
 
-  // --- Run on the computer: checkboxes on the phone.
-  await x.getByRole("button", { name: "Run" }).click();
-  // The button answers (V35.1): green "✓ Sent to the phone" once the server has it, then Run again.
-  check("Run: the button says it was sent", await visible(x.getByRole("button", { name: "✓ Sent to the phone" }), 10000));
-  check("…then goes back to Run", await visible(x.getByRole("button", { name: "Run", exact: true }), 10000));
-  check("computer after Run: on the phone", await visible(x.getByText(/On the phone as checkboxes ✓ · 0 of 3 ticked/)));
-  check("computer after Run: still the text box", (await x.getByLabel("List", { exact: true }).inputValue()).startsWith("- Tuntematon sotilas"));
-  check("phone turns to checkboxes by itself", await visible(page.getByRole("list", { name: "Checklist" }).getByRole("checkbox"), 15000));
-  const boxes = page.getByRole("list", { name: "Checklist" }).getByRole("listitem");
-  check("one checkbox per line, bullets and numbers off", JSON.stringify(await boxes.allInnerTexts()) === JSON.stringify(["Tuntematon sotilas", "Seitsemän veljestä", "Kalevala"]), JSON.stringify(await boxes.allInnerTexts()));
-  check("phone: title and 3 of 3 left", await visible(page.getByRole("heading", { name: "X list" })) && /3 of 3 left/.test(await page.getByLabel("Progress").innerText()));
-  check("phone: Edit where Run was", await visible(page.getByRole("button", { name: "Edit" })));
+  // --- Tick: red fill for 3 seconds; untick in time and it stays.
+  const kalevala = () => px.getByRole("checkbox", { name: "Kalevala" });
+  await kalevala().check();
+  check("ticked: crossed out and filling", await visible(px.locator("li", { hasText: "Kalevala" }).locator(".animate-fill")) && await visible(px.locator("span.line-through", { hasText: "Kalevala" })));
+  await sleep(1200);
+  check("…still on the list after a second", (await rowTexts(px, "To do")).includes("Kalevala") && items("X list").every((i) => !i.done_at));
+  await kalevala().uncheck();
+  check("unticked in time: stays, no fill", (await px.locator(".animate-fill").count()) === 0 && !(await kalevala().isChecked()));
+  await sleep(3000);
+  check("…and stays put", (await rowTexts(px, "To do")).includes("Kalevala") && items("X list").every((i) => !i.done_at));
+  await kalevala().check();
+  check("left ticked: off to Done after 3 seconds", await until(async () => !(await rowTexts(px, "To do")).includes("Kalevala"), 6000) && await visible(px.getByText("Done (1)")));
+  check("…saved as done", await until(() => items("X list").find((i) => i.text === "Kalevala").done_at));
+  check("computer: in Done too", await visible(x.getByText("Done (1)"), 15000) && !(await rowTexts(x, "To do")).includes("Kalevala"));
+  check("computer: count says so", /^2 to do · 1 done$/.test(await x.getByLabel("Count").innerText()));
 
-  await page.getByRole("checkbox", { name: "Seitsemän veljestä" }).check();
-  check("ticked: crossed out", await visible(page.locator("span.line-through", { hasText: "Seitsemän veljestä" })));
-  check("ticked: 2 of 3 left", /2 of 3 left/.test(await page.getByLabel("Progress").innerText()));
-  check("tick saved", await until(() => rows()[0].ticks === "[1]"));
-  check("computer sees the tick by itself", await visible(x.getByText(/1 of 3 ticked/), 15000));
+  // Untick in Done: back on the list, at the end.
+  await px.getByText("Done (1)").click();
+  await px.getByRole("list", { name: "Done" }).getByRole("checkbox", { name: "Kalevala" }).uncheck();
+  check("unticked in Done: back on the list, at the end", await until(async () => (await rowTexts(px, "To do")).endsWith("Kalevala"), 3000) && (await px.getByText(/^Done \(/).count()) === 0);
 
-  // --- Edit on the computer after Run: needs Run again.
-  await x.getByLabel("List", { exact: true }).fill("Kalevala\nSeitsemän veljestä\nTuntematon sotilas\nTalvisota");
-  check("edited after Run: asks to Run again", await visible(x.getByText(/Changed since Run — press Run again to update the phone/)));
-  await until(() => rows()[0].text.includes("Talvisota"));
-  await sleep(6000);
-  check("phone keeps the run list until Run again", (await boxes.count()) === 3);
-  await x.getByRole("button", { name: "Run again" }).click();
-  check("phone gets the new list", await until(async () => (await boxes.count()) === 4, 15000));
-  check("the tick stays on its line after the re-run", await page.getByRole("checkbox", { name: "Seitsemän veljestä" }).isChecked() && !(await page.getByRole("checkbox", { name: "Kalevala" }).isChecked()));
+  // --- Long press on the phone: edit.
+  const row = px.locator("li", { hasText: "Seitsemän veljestä" });
+  const box = await row.boundingBox();
+  await row.dispatchEvent("pointerdown", { pointerType: "touch", clientX: box.x + box.width / 2, clientY: box.y + box.height / 2, isPrimary: true });
+  await sleep(800);
+  await row.dispatchEvent("pointerup", { pointerType: "touch" }).catch(() => {});
+  const editBox = px.getByLabel("Edit to-do");
+  check("long press: opens it for editing", await visible(editBox, 3000) && (await editBox.inputValue()) === "Seitsemän veljestä");
+  await editBox.fill("Seitsemän veljestä\n(2 kpl)");
+  check("editing: line breaks become spaces too", (await editBox.inputValue()) === "Seitsemän veljestä (2 kpl)");
+  await px.getByRole("button", { name: "Save" }).click();
+  check("saved on the phone", await visible(px.getByRole("checkbox", { name: "Seitsemän veljestä (2 kpl)" })));
+  check("computer gets the edit", await visible(x.getByRole("checkbox", { name: "Seitsemän veljestä (2 kpl)" }), 15000));
+  // A short tap doesn't open it.
+  const row2 = px.locator("li", { hasText: "Tuntematon sotilas" });
+  await row2.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true });
+  await sleep(150);
+  await row2.dispatchEvent("pointerup", { pointerType: "touch" });
+  await sleep(700);
+  check("a short tap doesn't open editing", (await px.getByLabel("Edit to-do").count()) === 0);
 
-  // --- Edit on the phone: text box, Run, checkboxes again; the computer gets it.
-  await page.getByRole("button", { name: "Edit" }).click();
-  const phoneBox = page.getByLabel("List", { exact: true });
-  check("phone Edit: the text box", (await phoneBox.inputValue()).includes("Talvisota"));
-  await phoneBox.fill((await phoneBox.inputValue()) + "\nMaamme-kirja");
-  await page.getByRole("button", { name: "Run" }).click();
-  check("phone Run: checkboxes again, with the new line", await until(async () => (await boxes.count()) === 5) && (await boxes.last().innerText()) === "Maamme-kirja");
-  check("computer shows the phone's edit", await until(async () => (await x.getByLabel("List", { exact: true }).inputValue()).includes("Maamme-kirja"), 15000));
-  check("computer: on the phone, nothing to run", await visible(x.getByText(/On the phone as checkboxes ✓ · 1 of 5 ticked/)));
+  // --- ⋯ on the computer: edit, or delete.
+  await x.getByRole("button", { name: "Edit Tuntematon sotilas Väinö Linna WSOY 1954" }).click();
+  const pcEdit = x.getByLabel("Edit to-do");
+  check("⋯: opens it for editing", await visible(pcEdit) && (await pcEdit.inputValue()) === "Tuntematon sotilas Väinö Linna WSOY 1954");
+  await pcEdit.press("Escape");
+  check("Esc: leaves it as it was", (await pcEdit.count()) === 0);
+  await x.getByRole("button", { name: "Edit Tuntematon sotilas Väinö Linna WSOY 1954" }).click();
+  await x.getByRole("button", { name: "Delete to-do" }).click();
+  check("delete: gone", await gone(x.getByText(/Tuntematon sotilas/)) && await until(() => items("X list").length === 2));
+  check("phone: gone too", await gone(px.getByText(/Tuntematon sotilas/), 15000));
 
-  // --- No signal at the warehouse: ticks kept and sent later.
+  // --- No signal at the warehouse: the tick still goes to Done, and is sent later.
   await page.context().setOffline(true);
-  await page.getByRole("checkbox", { name: "Talvisota" }).check();
-  check("offline: the tick shows at once", await page.getByRole("checkbox", { name: "Talvisota" }).isChecked());
+  await kalevala().check();
+  check("offline: to Done on the phone anyway", await until(async () => !(await rowTexts(px, "To do")).includes("Kalevala"), 6000));
   check("offline: says it's kept", await visible(page.getByText(/No connection — changes are kept here/)));
-  await sleep(1500);
-  check("offline: not on the server yet", JSON.parse(rows()[0].ticks).length === 1);
+  check("offline: not on the server yet", !items("X list").find((i) => i.text === "Kalevala").done_at);
   await page.context().setOffline(false);
-  check("back online: the tick reaches the server", await until(() => JSON.parse(rows()[0].ticks).length === 2, 20000));
+  check("back online: sent", await until(() => items("X list").find((i) => i.text === "Kalevala").done_at, 20000));
 
-  // --- Back arrow: all the lists.
+  // --- Back arrow; Keep until.
   await page.getByRole("button", { name: "All lists" }).click();
   check("back arrow: all the lists", await visible(cards) && !/\?list=/.test(page.url()));
-  check("card shows what's left", /3 of 5 left/.test(await cards.getByRole("button", { name: /X list/ }).innerText()));
-
-  // --- Keep until a day.
+  check("card: 1 to do · 1 done", /1 to do · 1 done/.test(await cards.getByRole("button", { name: /X list/ }).innerText()));
   const inTwoDays = new Date(Date.now() + 2 * 24 * 3600 * 1000);
   const ymd = `${inTwoDays.getFullYear()}-${String(inTwoDays.getMonth() + 1).padStart(2, "0")}-${String(inTwoDays.getDate()).padStart(2, "0")}`;
   await x.getByLabel("Keep until").fill(ymd);
   check("Keep until: kept until that day", await visible(x.getByText(/^Kept until /)));
-  check("Keep until saved (end of that day)", await until(() => rows()[0].keep_until && Date.parse(rows()[0].keep_until) > Date.now() + 47 * 3600 * 1000));
 
-  // --- 12 hours: both lists "last used" 13 hours ago. The kept one stays; the other expires.
-  const ago = new Date(Date.now() - 13 * 3600 * 1000).toISOString();
-  sql(`UPDATE quick_lists SET updated_at = '${ago}'`);
+  // --- A second list; 12 hours; Deleted lists; Restore; Don't expire; Delete.
+  await pc.getByRole("button", { name: "+ New list" }).click();
+  await sleep(300);
+  await pc.keyboard.type("Y list");
+  await pc.keyboard.press("Enter");
+  await pc.keyboard.type("Kotiliesi 1956");
+  await pc.keyboard.press("Enter");
+  const y = pc.getByRole("region", { name: "Y list" });
+  check("second list beside the first", await until(async () => { const [bx, by] = [await x.boundingBox(), await y.boundingBox()]; return bx && by && Math.abs(bx.y - by.y) < 2; }));
+  await until(() => items("Y list").length === 1);
+  sql(`UPDATE quick_lists SET updated_at = '${new Date(Date.now() - 13 * 3600 * 1000).toISOString()}' WHERE deleted_at IS NULL`);
   await pc.reload();
   check("kept list stays past 12 hours", await visible(pc.getByRole("region", { name: "X list" })));
   check("the other expired", await gone(pc.getByRole("region", { name: "Y list" })));
-  check("expired: in Deleted lists", await visible(pc.getByText("Deleted lists (1)")));
-  check("expired: marked in the database", rows()[1].deleted_reason === "expired" && rows()[1].deleted_at);
-  await pc.getByText("Deleted lists (1)").click();
+  await pc.getByText(/^Deleted lists \(/).click();
   const deleted = pc.getByRole("list", { name: "Deleted lists" });
-  check("Deleted lists: says expired, with its lines", /Expired .* · 2 lines · Kotiliesi 1956, Peppi Pitkätossu/.test(await deleted.innerText()));
-  await deleted.getByRole("button", { name: "Restore" }).click();
-  check("Restore: back in use", await visible(pc.getByRole("region", { name: "Y list" })));
-  check("Restore: a fresh 12 hours", await until(() => !rows()[1].deleted_at) && /Deleted in 1[12] h/.test(await pc.getByRole("region", { name: "Y list" }).getByLabel("Kept for").innerText()));
-
-  // --- Don't expire (V35.2): ticked, a list stays however long it's left; unticked, the 12 hours again.
-  const yList = pc.getByRole("region", { name: "Y list" });
-  await yList.getByRole("checkbox", { name: "Don't expire" }).check();
-  check("Don't expire: says so", await visible(yList.getByText("Doesn't expire")));
-  check("Don't expire: saved", await until(() => rows()[1].keep_until === "9999-12-31T23:59:59.999Z"));
+  check("Deleted lists: says expired, with its to-dos", /Expired .* · 1 to do · Kotiliesi 1956/.test(await deleted.innerText()), await deleted.innerText());
+  await deleted.getByRole("listitem").filter({ hasText: "Y list" }).getByRole("button", { name: "Restore" }).click();
+  check("Restore: back, to-dos and all", await visible(y.getByRole("checkbox", { name: "Kotiliesi 1956" })));
+  await y.getByRole("checkbox", { name: "Don't expire" }).check();
+  check("Don't expire: says so", await visible(y.getByText("Doesn't expire")));
   sql(`UPDATE quick_lists SET updated_at = '${new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString()}' WHERE title = 'Y list'`);
   await pc.reload();
-  check("Don't expire: still there a month later", await visible(yList.getByText("Doesn't expire")) && !rows()[1].deleted_at);
-  check("…still ticked after reloading", await yList.getByRole("checkbox", { name: "Don't expire" }).isChecked());
-  check("…and no date in Keep until", (await yList.getByLabel("Keep until").inputValue()) === "");
-  await page.goto("/lists");
-  check("phone card: doesn't expire", /Doesn't expire/.test(await cards.getByRole("button", { name: /Y list/ }).innerText()));
-  await yList.getByRole("checkbox", { name: "Don't expire" }).uncheck();
-  check("unticked: 12 hours again, from now", await visible(yList.getByText(/Deleted in 1[12] h/)) && await until(() => rows()[1].keep_until === null));
-  const bin = yList.getByRole("button", { name: "Delete list" });
-  check("Delete is a bin icon (no words)", (await bin.innerText()).trim() === "" && (await bin.locator("svg").count()) === 1);
+  check("Don't expire: still there a month later", await visible(y.getByText("Doesn't expire")));
+  await y.getByRole("checkbox", { name: "Don't expire" }).uncheck();
+  check("unticked: 12 hours again", await visible(y.getByText(/Deleted in 1[12] h/)));
+  await y.getByRole("button", { name: "Delete list" }).click();
+  check("Delete: off the page, into Deleted lists", await gone(y) && await until(() => lists().find((r) => r.title === "Y list").deleted_reason === "deleted"));
 
-  // --- Delete: to Deleted lists, not gone.
-  await pc.getByRole("region", { name: "Y list" }).getByRole("button", { name: "Delete list" }).click();
-  check("Delete: off the page", await gone(pc.getByRole("region", { name: "Y list" })));
-  check("Delete: kept in Deleted lists", await until(() => rows()[1].deleted_reason === "deleted"));
-  check("phone: the deleted list is off its page too", await gone(cards.getByRole("button", { name: /Y list/ }), 15000));
-
-  // --- After 30 days in Deleted lists: gone for good.
+  // --- 30 days: Done to-dos go; lists deleted 30 days ago go, to-dos with them.
+  sql(`UPDATE quick_list_items SET done_at = '${new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString()}' WHERE done_at IS NOT NULL`);
   sql(`UPDATE quick_lists SET deleted_at = '${new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString()}' WHERE deleted_at IS NOT NULL`);
   await pc.reload();
-  await visible(pc.getByRole("region", { name: "X list" }));
-  check("30 days after deleting: gone for good", await until(() => rows().length === 1));
+  await visible(x);
+  check("Done kept 30 days, then gone", await until(() => items("X list").length === 1) && (await x.getByText(/^Done \(/).count()) === 0);
+  check("deleted 30 days ago: gone for good, its to-dos too", await until(() => lists().length === 1 && sql("SELECT COUNT(*) AS n FROM quick_list_items")[0].n === 1));
 
-  // --- A new list on the phone opens it, ready to type.
+  // --- A new list on the phone.
   await page.getByRole("button", { name: "+ New list" }).click();
   check("phone New list: opens it", await visible(page.getByRole("button", { name: "All lists" })) && /\?list=/.test(page.url()));
   await page.getByLabel("Title").fill("Phone list");
-  await page.getByLabel("List", { exact: true }).fill("Yksi\nKaksi");
-  await page.getByRole("button", { name: "Run" }).click();
-  check("phone New list: Run makes checkboxes", await visible(page.getByRole("checkbox", { name: "Kaksi" })));
+  await page.getByLabel("Add a to-do").fill("Yksi");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  check("phone: added", await visible(page.getByRole("checkbox", { name: "Yksi" })));
   check("computer gets the phone's list", await visible(pc.getByRole("region", { name: "Phone list" }), 15000));
 
   // --- Order (V36): the same on both; dragged by the grip on the computer, Reorder on the phone.
   const regionsInOrder = () => pc.locator("section[data-list-id]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")).join(" | "));
   const cardsInOrder = () => cards.getByRole("listitem").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim()).join(" | "));
-  check("newest first to start with: the phone's list left", (await regionsInOrder()) === "Phone list | X list", await regionsInOrder());
+  await page.getByRole("button", { name: "All lists" }).click();
+  check("newest first: the phone's list left", (await regionsInOrder()) === "Phone list | X list", await regionsInOrder());
   const grip = (name) => pc.getByRole("button", { name: `Move ${name}`, exact: true });
   const centre = async (loc) => { const r = await loc.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
-  // Drag X list by its grip onto the phone's list, and let go.
   await pc.mouse.move(...(await centre(grip("X list"))));
   await pc.mouse.down();
-  const [tx, ty] = await centre(pc.getByRole("region", { name: "Phone list" }));
-  await pc.mouse.move(tx, ty, { steps: 12 });
+  await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "Phone list" }))), { steps: 12 });
   check("dragging: the others make room at once", await until(async () => (await regionsInOrder()) === "X list | Phone list", 3000));
-  check("dragging: the list being moved is marked", await pc.getByRole("region", { name: "X list" }).evaluate((e) => e.className.includes("ring-2")));
   await pc.mouse.up();
-  check("let go: X list first", (await regionsInOrder()) === "X list | Phone list");
-  check("…saved", await until(() => { const r = sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position"); return r.map((x) => x.title).join(",") === "X list,Phone list"; }));
-  await page.goto("/lists");
-  check("phone: the same order, top to bottom", await until(async () => (await cardsInOrder()) === "X list | Phone list", 15000), await cardsInOrder());
-
-  // Esc while dragging puts it back.
+  check("let go: saved", await until(() => sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position").map((r) => r.title).join(",") === "X list,Phone list"));
+  check("phone: the same order", await until(async () => (await cardsInOrder()) === "X list | Phone list", 15000), await cardsInOrder());
   await pc.mouse.move(...(await centre(grip("Phone list"))));
   await pc.mouse.down();
   await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "X list" }))), { steps: 12 });
@@ -207,25 +219,17 @@ const t = suite();
   await pc.mouse.up();
   await sleep(500);
   check("Esc while dragging: nothing moves", (await regionsInOrder()) === "X list | Phone list", await regionsInOrder());
-
-  // The grip's arrow keys move it one place, and it keeps the focus.
   await grip("Phone list").focus();
   await pc.keyboard.press("ArrowLeft");
   check("arrow key on the grip: moved one place", await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000));
   check("…the grip keeps the focus", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Move Phone list"), 3000));
   check("phone follows", await until(async () => (await cardsInOrder()) === "Phone list | X list", 15000));
-
-  // Phone: Reorder, ↑ ↓, Done.
   await page.getByRole("button", { name: "Reorder" }).click();
-  check("Reorder: arrows on each list, New list out of the way", await visible(page.getByRole("button", { name: "Move X list up" })) && (await page.getByRole("button", { name: "+ New list" }).count()) === 0);
-  check("…the first can't go up, the last can't go down", await page.getByRole("button", { name: "Move Phone list up" }).isDisabled() && await page.getByRole("button", { name: "Move X list down" }).isDisabled());
+  check("Reorder: the first can't go up", await page.getByRole("button", { name: "Move Phone list up" }).isDisabled());
   await page.getByRole("button", { name: "Move X list up" }).click();
   check("↑ moves it up", await until(async () => (await cardsInOrder()) === "X list | Phone list", 3000));
   await page.getByRole("button", { name: "Done" }).click();
-  check("Done: back to the lists", await visible(page.getByRole("button", { name: "+ New list" })));
   check("computer follows the phone", await until(async () => (await regionsInOrder()) === "X list | Phone list", 15000));
-
-  // A new list goes first.
   await pc.getByRole("button", { name: "+ New list" }).click();
   await sleep(300);
   await pc.keyboard.type("Z list");

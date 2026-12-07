@@ -97,7 +97,7 @@ export function useQuickLists() {
               ? await fetch("/api/lists", {
                   method: "POST",
                   headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ id: op.list.id, title: op.list.title, text: op.list.text, position: op.list.position }),
+                  body: JSON.stringify({ id: op.list.id, title: op.list.title, position: op.list.position }),
                 })
               : await fetch(`/api/lists/${op.id}`, {
                   method: "PATCH",
@@ -156,7 +156,8 @@ export function useQuickLists() {
     void (async () => {
       const [cached, waiting] = await Promise.all([kvGet<QuickList[]>(CACHE).catch(() => undefined), kvGet<Op[]>(OUTBOX).catch(() => undefined)]);
       if (!alive) return;
-      if (cached) setServer((s) => s ?? cached);
+      // Lists kept on this device by a version before to-dos (V37) have no `items`.
+      if (cached) setServer((s) => s ?? cached.map((l) => ({ ...l, items: l.items ?? [] })));
       if (waiting?.length) {
         keep([...waiting, ...outbox.current]);
         void flush();
@@ -199,7 +200,7 @@ export function useQuickLists() {
     /** A new list, first in the order. */
     create: (title = ""): string => {
       const id = crypto.randomUUID();
-      send({ kind: "create", list: newList(id, new Date().toISOString(), title, "", firstPosition(lists)) });
+      send({ kind: "create", list: newList(id, new Date().toISOString(), title, firstPosition(lists)) });
       return id;
     },
     /** Back from Deleted lists, first in the order. */

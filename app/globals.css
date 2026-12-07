@@ -53,6 +53,13 @@
   --font-mono: var(--font-geist-mono);
   /* A button that did something: a short pop (Lists' Run, §37). */
   --animate-pop: pop 0.35s ease-out;
+  /* A to-do ticked: fills left to right in the 3 s before it goes to Done (§39). */
+  --animate-fill: fill 3s linear forwards;
+}
+
+@keyframes fill {
+  from { width: 0; }
+  to { width: 100%; }
 }
 
 @keyframes pop {

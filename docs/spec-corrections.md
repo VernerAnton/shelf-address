@@ -1032,3 +1032,43 @@ Lists).
 - `quick_lists` (migration 0015). Rules in lib/quick-lists-model.ts, shared
   by the server (lib/quick-lists.ts, /api/lists) and the device
   (lib/client/quick-lists.ts). Suite: e2e/e2e-lists.cjs.
+
+## 38. Lists in an order of their own (V36).
+
+The lists stand in one order, the same everywhere: left to right on the
+computer, top to bottom on the phone.
+
+- **Computer:** drag a list by the grip (⋮⋮) before its title; the others
+  slide aside to show where it will land, and letting go puts it there. Esc
+  while dragging puts it back. The grip's arrow keys move it one place.
+- **Phone:** V36 had Reorder with ↑ ↓; V37 took it out at the owner's
+  request — the order is set on the computer, and the phone follows it.
+- New and restored lists go first. `quick_lists.position` (migration 0016;
+  smallest first, existing lists kept newest-first). A move changes only the
+  moved list's position (halfway between its new neighbours), so two devices
+  moving different lists can't undo each other.
+
+## 39. Lists become to-do lists (V37).
+
+The owner's boss took to Lists; each list is now a to-do list, the same on
+the computer and the phone. Run and the big text box are gone.
+
+- **Adding:** "Add a to-do…" under the list, one thing at a time; Enter or
+  Add. A to-do is always one line: line breaks in a paste become spaces as
+  they arrive, so no empty lines; a long one wraps on screen. Enter in the
+  title goes on to adding.
+- **Ticking:** crossed out, and the row fills red left to right for 3
+  seconds; untick meanwhile and it stays. Then it goes to the list's own
+  **Done** (folded, "Done (4)"), newest first. Untick in Done to put it back
+  at the end of the list. Ticks still finishing are sent at once if the app
+  is left. Done to-dos are kept 30 days — or until their list is gone (a
+  deleted list takes its to-dos, Done too, when it leaves Deleted lists).
+- **Editing:** ⋯ on the computer, a long press (half a second) on the
+  phone: change the text (Enter saves, Esc cancels) or delete it (the bin).
+- Lists still go to Deleted lists 12 hours after their last change unless
+  kept (§37, Keep until / Don't expire); any to-do change counts as use.
+- `quick_list_items` (migration 0017). Lists from before V37 are turned into
+  to-dos on first use — each line one to-do, what was ticked on the phone in
+  Done — and their text emptied; `text`, `run_text`, `run_at` and `ticks`
+  are no longer used. Offline: as before, every change is kept on the device
+  and sent when the connection is back.

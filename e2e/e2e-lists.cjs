@@ -5,7 +5,7 @@
 // to-do goes to the list's Done (untick in time and it stays); ⋯ on the
 // computer, a long press on the phone, to edit or delete; offline ticks; lists
 // from before to-dos converted; 12 hours, Keep until, Don't expire, Deleted
-// lists, Done kept 30 days; the lists' order, shared (§38).
+// lists, Done kept 30 days; the lists' order, set on the computer and shared (§38).
 const { suite, browser, phone, visible, gone, sleep, sql, BASE_URL } = require("./lib.cjs");
 
 const t = suite();
@@ -31,7 +31,8 @@ const t = suite();
     }
     return false;
   };
-  const rowTexts = (scope, name) => scope.getByRole("list", { name, exact: true }).getByRole("listitem").allInnerTexts().then((x) => x.map((s) => s.trim()).join(" | "));
+  // Each to-do's text (its first line: the computer's ⋯ comes after it).
+  const rowTexts = (scope, name) => scope.getByRole("list", { name, exact: true }).getByRole("listitem").allInnerTexts().then((x) => x.map((s) => s.split("\n")[0].trim()).join(" | "));
 
   // --- A list from before to-dos (V36): its lines become to-dos; what was ticked goes to Done.
   const now = new Date().toISOString();
@@ -83,9 +84,10 @@ const t = suite();
   // --- Tick: red fill for 3 seconds; untick in time and it stays.
   const kalevala = () => px.getByRole("checkbox", { name: "Kalevala" });
   await kalevala().check();
-  check("ticked: crossed out and filling", await visible(px.locator("li", { hasText: "Kalevala" }).locator(".animate-fill")) && await visible(px.locator("span.line-through", { hasText: "Kalevala" })));
-  await sleep(1200);
-  check("…still on the list after a second", (await rowTexts(px, "To do")).includes("Kalevala") && items("X list").every((i) => !i.done_at));
+  check("ticked: crossed out and filling", await visible(px.locator("li", { hasText: "Kalevala" }).locator(".animate-fill"), 1500) && await visible(px.locator("span.line-through", { hasText: "Kalevala" }), 1500));
+  // (Only the screen here: a look in the database takes a second or two, and the 3 seconds are running.)
+  await sleep(800);
+  check("…still on the list a moment later", (await rowTexts(px, "To do")).includes("Kalevala"));
   await kalevala().uncheck();
   check("unticked in time: stays, no fill", (await px.locator(".animate-fill").count()) === 0 && !(await kalevala().isChecked()));
   await sleep(3000);
@@ -98,7 +100,7 @@ const t = suite();
 
   // Untick in Done: back on the list, at the end.
   await px.getByText("Done (1)").click();
-  await px.getByRole("list", { name: "Done" }).getByRole("checkbox", { name: "Kalevala" }).uncheck();
+  await px.getByRole("list", { name: "Done" }).getByRole("checkbox", { name: "Kalevala" }).click();
   check("unticked in Done: back on the list, at the end", await until(async () => (await rowTexts(px, "To do")).endsWith("Kalevala"), 3000) && (await px.getByText(/^Done \(/).count()) === 0);
 
   // --- Long press on the phone: edit.
@@ -191,7 +193,7 @@ const t = suite();
   // --- A new list on the phone.
   await page.getByRole("button", { name: "+ New list" }).click();
   check("phone New list: opens it", await visible(page.getByRole("button", { name: "All lists" })) && /\?list=/.test(page.url()));
-  await page.getByLabel("Title").fill("Phone list");
+  await page.getByLabel("Title", { exact: true }).fill("Phone list");
   await page.getByLabel("Add a to-do").fill("Yksi");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   check("phone: added", await visible(page.getByRole("checkbox", { name: "Yksi" })));
@@ -224,16 +226,12 @@ const t = suite();
   check("arrow key on the grip: moved one place", await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000));
   check("…the grip keeps the focus", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Move Phone list"), 3000));
   check("phone follows", await until(async () => (await cardsInOrder()) === "Phone list | X list", 15000));
-  await page.getByRole("button", { name: "Reorder" }).click();
-  check("Reorder: the first can't go up", await page.getByRole("button", { name: "Move Phone list up" }).isDisabled());
-  await page.getByRole("button", { name: "Move X list up" }).click();
-  check("↑ moves it up", await until(async () => (await cardsInOrder()) === "X list | Phone list", 3000));
-  await page.getByRole("button", { name: "Done" }).click();
-  check("computer follows the phone", await until(async () => (await regionsInOrder()) === "X list | Phone list", 15000));
+  // The order is set on the computer (V37): the phone has no Reorder.
+  check("phone: no Reorder", (await page.getByRole("button", { name: "Reorder" }).count()) === 0);
   await pc.getByRole("button", { name: "+ New list" }).click();
   await sleep(300);
   await pc.keyboard.type("Z list");
-  check("a new list goes first", await until(async () => (await regionsInOrder()) === "Z list | X list | Phone list", 5000), await regionsInOrder());
+  check("a new list goes first", await until(async () => (await regionsInOrder()) === "Z list | Phone list | X list", 5000), await regionsInOrder());
 
   await b.close();
   t.done();

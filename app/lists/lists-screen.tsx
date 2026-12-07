@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { useQuickLists } from "@/lib/client/quick-lists";
-import { TrashIcon } from "@/components/icons";
+import { ArrowDownIcon, ArrowUpIcon, GripIcon, TrashIcon } from "@/components/icons";
 import { expiresAt, itemsOf, KEEP_UNTIL_MAX_DAYS, keptForever, runState, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
 
 /**
@@ -21,6 +22,10 @@ import { expiresAt, itemsOf, KEEP_UNTIL_MAX_DAYS, keptForever, runState, type Li
  *
  * A list goes to Deleted lists 12 hours after its last change, unless "Keep
  * until" says a later day; Deleted lists keeps it 30 days, with Restore.
+ *
+ * Order (§38): the same everywhere — left to right on the computer, top to
+ * bottom on the phone. The computer drags a list by its grip (or moves it with
+ * the arrow keys on the grip); the phone has Reorder, with ↑ ↓ on each list.
  */
 
 const WIDE = "(min-width: 768px)";
@@ -65,6 +70,7 @@ export function ListsScreen() {
   const params = useSearchParams();
   const openId = params.get("list");
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
   const openedHere = useRef(false);
 
   const titles = [...new Set([...store.lists, ...store.deleted].map((l) => l.title.trim()).filter(Boolean))].slice(0, 8);
@@ -137,9 +143,18 @@ export function ListsScreen() {
       {titleList}
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Lists</h1>
-        <button type="button" onClick={add} className={`${BUTTON} bg-accent text-accent-contrast`}>
-          + New list
-        </button>
+        <div className="flex gap-2">
+          {!wide && (store.lists.length > 1 || reordering) && (
+            <button type="button" onClick={() => setReordering((r) => !r)} aria-pressed={reordering} className={`${BUTTON} border border-line ${reordering ? "bg-accent/10 text-accent" : "bg-surface"}`}>
+              {reordering ? "Done" : "Reorder"}
+            </button>
+          )}
+          {!reordering && (
+            <button type="button" onClick={add} className={`${BUTTON} bg-accent text-accent-contrast`}>
+              + New list
+            </button>
+          )}
+        </div>
       </div>
       {status}
 
@@ -149,13 +164,37 @@ export function ListsScreen() {
           <p className="mt-1 text-sm">Make one for a trip to a warehouse: paste what to fetch, one per line. Lists go away by themselves 12 hours after they were last used.</p>
         </div>
       ) : wide ? (
-        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {store.lists.map((list) => (
-            <section key={list.id} aria-label={titleOf(list)} className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-3">
-              <ListEditor list={list} now={now} pending={store.pending.has(list.id)} autoFocus={focusId === list.id} onChange={(p) => store.change(list.id, p)} tall />
-            </section>
+        <Board
+          lists={store.lists}
+          onMove={store.move}
+          render={(list, grip) => (
+            <ListEditor list={list} now={now} pending={store.pending.has(list.id)} autoFocus={focusId === list.id} onChange={(p) => store.change(list.id, p)} grip={grip} tall />
+          )}
+        />
+      ) : reordering ? (
+        <ul aria-label="Lists" className="flex flex-col gap-2">
+          {store.lists.map((list, i) => (
+            <li key={list.id} style={{ viewTransitionName: `list-${list.id}` }} className="flex items-center gap-2 rounded-xl border border-line bg-surface py-2 pr-2 pl-3">
+              <span className="min-w-0 flex-1 truncate font-medium">{titleOf(list)}</span>
+              {(["up", "down"] as const).map((way) => {
+                const Icon = way === "up" ? ArrowUpIcon : ArrowDownIcon;
+                const to = way === "up" ? i - 1 : i + 1;
+                return (
+                  <button
+                    key={way}
+                    type="button"
+                    disabled={to < 0 || to >= store.lists.length}
+                    onClick={() => sliding(() => store.move(list.id, to))}
+                    aria-label={`Move ${titleOf(list)} ${way}`}
+                    className="flex size-11 items-center justify-center rounded-lg border border-line disabled:opacity-25"
+                  >
+                    <Icon className="size-5" />
+                  </button>
+                );
+              })}
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
         <ul aria-label="Lists" className="flex flex-col gap-2">
           {store.lists.map((list) => {
@@ -180,7 +219,7 @@ export function ListsScreen() {
         </ul>
       )}
 
-      <Deleted lists={store.deleted} onRestore={(id) => store.change(id, { restore: true })} />
+      <Deleted lists={store.deleted} onRestore={store.restore} />
     </main>
   );
 }
@@ -195,6 +234,7 @@ function ListEditor({
   tall = false,
   onRun,
   extra,
+  grip,
 }: {
   list: QuickList;
   now: number;
@@ -205,6 +245,8 @@ function ListEditor({
   tall?: boolean;
   onRun?: () => void;
   extra?: React.ReactNode;
+  /** The computer's handle for moving the list (§38), before the title. */
+  grip?: ReactNode;
 }) {
   const state = runState(list);
   const ticked = list.runText === null ? 0 : list.ticks.length;
@@ -220,16 +262,19 @@ function ListEditor({
   }, [sent]);
   return (
     <>
+      <div className="flex items-center gap-1">
+        {grip}
       <input
-        aria-label="Title"
-        list="list-titles"
-        value={list.title}
-        placeholder="Title, e.g. the warehouse"
-        autoFocus={autoFocus}
-        autoComplete="off"
-        onChange={(e) => onChange({ title: e.target.value })}
-        className="h-11 w-full rounded-xl border border-line bg-background px-3 text-lg font-semibold outline-none focus:border-accent"
-      />
+          aria-label="Title"
+          list="list-titles"
+          value={list.title}
+          placeholder="Title, e.g. the warehouse"
+          autoFocus={autoFocus}
+          autoComplete="off"
+          onChange={(e) => onChange({ title: e.target.value })}
+          className="h-11 w-full min-w-0 rounded-xl border border-line bg-background px-3 text-lg font-semibold outline-none focus:border-accent"
+        />
+      </div>
       <textarea
         aria-label="List"
         value={list.text}
@@ -403,5 +448,125 @@ function Deleted({ lists, onRestore }: { lists: QuickList[]; onRestore: (id: str
       </ul>
       <p className={`px-3 py-2 ${QUIET}`}>Kept here for 30 days, then gone for good.</p>
     </details>
+  );
+}
+
+/** Moves shown sliding into place, where the browser can (and the person hasn't asked for less motion). */
+function sliding(change: () => void) {
+  const start = (document as Document & { startViewTransition?: (fn: () => void) => unknown }).startViewTransition;
+  if (!start || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  start.call(document, () => flushSync(change));
+}
+
+/** `lists` with `id` taken out and put back at `index`. */
+function moved<T extends { id: string }>(lists: T[], id: string, index: number): T[] {
+  const item = lists.find((l) => l.id === id);
+  if (!item) return lists;
+  const rest = lists.filter((l) => l.id !== id);
+  rest.splice(Math.max(0, Math.min(index, rest.length)), 0, item);
+  return rest;
+}
+
+/**
+ * The computer's lists, side by side (§38): drag one by its grip and the others
+ * slide aside to show where it will land; let go to put it there (Esc puts it
+ * back). The grip's arrow keys move it one place at a time.
+ */
+function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: string, index: number) => void; render: (list: QuickList, grip: ReactNode) => ReactNode }) {
+  const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
+  const dragRef = useRef(drag);
+  const grid = useRef<HTMLDivElement>(null);
+  const [refocus, setRefocus] = useState<string | null>(null);
+  const shown = drag ? moved(lists, drag.id, drag.index) : lists;
+
+  const update = (next: { id: string; index: number } | null) => {
+    dragRef.current = next;
+    setDrag(next);
+  };
+
+  // A grip moved by keyboard keeps the focus, so the next arrow press moves it again.
+  useEffect(() => {
+    if (!refocus) return;
+    grid.current?.querySelector<HTMLElement>(`[data-grip="${refocus}"]`)?.focus();
+  }, [refocus, lists]);
+
+  useEffect(() => {
+    if (!drag) return;
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && sliding(() => update(null));
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drag]);
+
+  const onPointerDown = (e: PointerEvent<HTMLButtonElement>, id: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    update({ id, index: lists.findIndex((l) => l.id === id) });
+  };
+  const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
+    const now = dragRef.current;
+    if (!now || !grid.current) return;
+    // The list under the pointer (or, between them, the nearest) is where it would land.
+    let best: { id: string; distance: number } | null = null;
+    for (const el of grid.current.querySelectorAll<HTMLElement>("[data-list-id]")) {
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+      const dy = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+      const distance = Math.hypot(dx, dy);
+      if (!best || distance < best.distance) best = { id: el.dataset.listId!, distance };
+    }
+    if (!best || best.id === now.id) return;
+    const index = shown.findIndex((l) => l.id === best.id);
+    if (index >= 0 && index !== now.index) sliding(() => update({ id: now.id, index }));
+  };
+  const onPointerUp = () => {
+    const now = dragRef.current;
+    if (!now) return;
+    update(null);
+    onMove(now.id, now.index);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, id: string) => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const index = lists.findIndex((l) => l.id === id) + step;
+    if (index < 0 || index >= lists.length) return;
+    setRefocus(id);
+    sliding(() => onMove(id, index));
+  };
+
+  return (
+    <div ref={grid} className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {shown.map((list) => {
+        const dragging = drag?.id === list.id;
+        return (
+          <section
+            key={list.id}
+            data-list-id={list.id}
+            aria-label={titleOf(list)}
+            style={{ viewTransitionName: `list-${list.id}` }}
+            className={`flex flex-col gap-2 rounded-2xl border bg-surface p-3 ${dragging ? "border-accent shadow-xl ring-2 ring-accent/40" : "border-line"}`}
+          >
+            {render(
+              list,
+              <button
+                type="button"
+                data-grip={list.id}
+                aria-label={`Move ${titleOf(list)}`}
+                title="Drag to move this list (or use the arrow keys)"
+                onPointerDown={(e) => onPointerDown(e, list.id)}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerCancel={() => update(null)}
+                onKeyDown={(e) => onKeyDown(e, list.id)}
+                className={`flex h-11 w-7 shrink-0 touch-none items-center justify-center rounded-lg text-muted hover:bg-line/50 hover:text-foreground ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+              >
+                <GripIcon className="size-5" />
+              </button>,
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }

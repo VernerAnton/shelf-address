@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPatch, carryTicks, expiresAt, itemsOf, keptForever, newList, runState } from "./quick-lists-model";
+import { applyPatch, carryTicks, expiresAt, firstPosition, inOrder, itemsOf, keptForever, newList, positionFor, runState } from "./quick-lists-model";
 
 const T0 = "2026-12-05T10:00:00.000Z";
 const T1 = "2026-12-05T11:00:00.000Z";
@@ -94,5 +94,33 @@ describe("applyPatch", () => {
     expect(back.keepUntil).toBeNull();
     expect(back.text).toBe("one\ntwo\nthree");
     expect(expiresAt(back)).toBe("2026-12-06T00:00:00.000Z");
+  });
+});
+
+describe("order (V36)", () => {
+  const l = (id: string, position: number, createdAt = T0) => ({ id, position, createdAt });
+  const ids = (xs: { id: string }[]) => xs.map((x) => x.id).join("");
+
+  it("smallest position first; equal ones newest first", () => {
+    expect(ids(inOrder([l("a", 2), l("b", 1), l("c", 1, T1)]))).toBe("cba");
+  });
+
+  it("a new list goes before all of them", () => {
+    expect(firstPosition([l("a", 2), l("b", -3)])).toBe(-4);
+    expect(firstPosition([])).toBe(0);
+  });
+
+  it("moving puts the list where asked, changing only its own position", () => {
+    const lists = [l("a", 0), l("b", 1), l("c", 2), l("d", 3)];
+    const place = (id: string, index: number) => ids(inOrder(lists.map((x) => (x.id === id ? { ...x, position: positionFor(lists, id, index) } : x))));
+    expect(place("a", 2)).toBe("bcad");
+    expect(place("d", 0)).toBe("dabc");
+    expect(place("b", 3)).toBe("acdb");
+    expect(place("c", 1)).toBe("acbd");
+  });
+
+  it("a moved position is kept by applyPatch", () => {
+    expect(applyPatch(newList("list-0001", T0), { position: 1.5 }, T1).position).toBe(1.5);
+    expect(() => applyPatch(newList("list-0001", T0), { position: Number.NaN }, T1)).toThrow();
   });
 });

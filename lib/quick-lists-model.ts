@@ -28,6 +28,8 @@ export type QuickList = {
   /** In Deleted lists since then, or null. */
   deletedAt: string | null;
   deletedReason: "expired" | "deleted" | null;
+  /** Where it stands among the lists (V36): smallest first — left on the computer, top on the phone. */
+  position: number;
 };
 
 /** One change to a list. Several fields may come together. */
@@ -43,6 +45,8 @@ export type ListPatch = {
   tick?: { runAt: string; index: number; checked: boolean };
   delete?: boolean;
   restore?: boolean;
+  /** Moved (or, with restore, put back first): its new place, from `positionFor` / `firstPosition`. */
+  position?: number;
 };
 
 export const KEEP_HOURS = 12;
@@ -119,7 +123,7 @@ export function runState(list: QuickList): "not-run" | "on-phone" | "changed" {
   return list.runText === list.text ? "on-phone" : "changed";
 }
 
-export function newList(id: string, now: string, title = "", text = ""): QuickList {
+export function newList(id: string, now: string, title = "", text = "", position = 0): QuickList {
   return {
     id,
     title: title.slice(0, TITLE_MAX),
@@ -129,6 +133,7 @@ export function newList(id: string, now: string, title = "", text = ""): QuickLi
     ticks: [],
     createdAt: now,
     updatedAt: now,
+    position,
     keepUntil: null,
     deletedAt: null,
     deletedReason: null,
@@ -166,6 +171,10 @@ export function applyPatch(list: QuickList, patch: ListPatch, now: string): Quic
     } else next.keepUntil = null;
   }
   if (patch.keepForever !== undefined) next.keepUntil = patch.keepForever ? FOREVER : null;
+  if (patch.position !== undefined) {
+    if (typeof patch.position !== "number" || !Number.isFinite(patch.position)) throw new ListError("A list's place must be a number.");
+    next.position = patch.position;
+  }
   if (patch.run) {
     next.ticks = list.runText === null ? [] : carryTicks(itemsOf(list.runText), list.ticks, itemsOf(next.text));
     next.runText = next.text;
@@ -186,4 +195,29 @@ export function applyPatch(list: QuickList, patch: ListPatch, now: string): Quic
   }
   next.updatedAt = now;
   return next;
+}
+
+/** The lists in their order (V36): by position, and lists that share one newest first. */
+export function inOrder<T extends Pick<QuickList, "position" | "createdAt">>(lists: T[]): T[] {
+  return [...lists].sort((a, b) => a.position - b.position || (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+}
+
+/** A place before every list: where a new (or restored) list goes. */
+export function firstPosition(lists: Pick<QuickList, "position">[]): number {
+  return lists.length ? Math.min(...lists.map((l) => l.position)) - 1 : 0;
+}
+
+/**
+ * The position that puts list `id` at `index` of the ordered `lists` (counted
+ * as if it had already been taken out of its old place): halfway between its
+ * new neighbours, so only the moved list changes — two devices moving
+ * different lists at once can't undo each other.
+ */
+export function positionFor(lists: Pick<QuickList, "id" | "position">[], id: string, index: number): number {
+  const others = lists.filter((l) => l.id !== id);
+  const at = Math.max(0, Math.min(index, others.length));
+  if (others.length === 0) return 0;
+  if (at === 0) return others[0].position - 1;
+  if (at === others.length) return others[others.length - 1].position + 1;
+  return (others[at - 1].position + others[at].position) / 2;
 }

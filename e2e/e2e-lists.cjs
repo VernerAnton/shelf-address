@@ -179,6 +179,58 @@ const t = suite();
   check("phone New list: Run makes checkboxes", await visible(page.getByRole("checkbox", { name: "Kaksi" })));
   check("computer gets the phone's list", await visible(pc.getByRole("region", { name: "Phone list" }), 15000));
 
+  // --- Order (V36): the same on both; dragged by the grip on the computer, Reorder on the phone.
+  const regionsInOrder = () => pc.locator("section[data-list-id]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")).join(" | "));
+  const cardsInOrder = () => cards.getByRole("listitem").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim()).join(" | "));
+  check("newest first to start with: the phone's list left", (await regionsInOrder()) === "Phone list | X list", await regionsInOrder());
+  const grip = (name) => pc.getByRole("button", { name: `Move ${name}`, exact: true });
+  const centre = async (loc) => { const r = await loc.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  // Drag X list by its grip onto the phone's list, and let go.
+  await pc.mouse.move(...(await centre(grip("X list"))));
+  await pc.mouse.down();
+  const [tx, ty] = await centre(pc.getByRole("region", { name: "Phone list" }));
+  await pc.mouse.move(tx, ty, { steps: 12 });
+  check("dragging: the others make room at once", await until(async () => (await regionsInOrder()) === "X list | Phone list", 3000));
+  check("dragging: the list being moved is marked", await pc.getByRole("region", { name: "X list" }).evaluate((e) => e.className.includes("ring-2")));
+  await pc.mouse.up();
+  check("let go: X list first", (await regionsInOrder()) === "X list | Phone list");
+  check("…saved", await until(() => { const r = sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position"); return r.map((x) => x.title).join(",") === "X list,Phone list"; }));
+  await page.goto("/lists");
+  check("phone: the same order, top to bottom", await until(async () => (await cardsInOrder()) === "X list | Phone list", 15000), await cardsInOrder());
+
+  // Esc while dragging puts it back.
+  await pc.mouse.move(...(await centre(grip("Phone list"))));
+  await pc.mouse.down();
+  await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "X list" }))), { steps: 12 });
+  await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000);
+  await pc.keyboard.press("Escape");
+  await pc.mouse.up();
+  await sleep(500);
+  check("Esc while dragging: nothing moves", (await regionsInOrder()) === "X list | Phone list", await regionsInOrder());
+
+  // The grip's arrow keys move it one place, and it keeps the focus.
+  await grip("Phone list").focus();
+  await pc.keyboard.press("ArrowLeft");
+  check("arrow key on the grip: moved one place", await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000));
+  check("…the grip keeps the focus", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Move Phone list"), 3000));
+  check("phone follows", await until(async () => (await cardsInOrder()) === "Phone list | X list", 15000));
+
+  // Phone: Reorder, ↑ ↓, Done.
+  await page.getByRole("button", { name: "Reorder" }).click();
+  check("Reorder: arrows on each list, New list out of the way", await visible(page.getByRole("button", { name: "Move X list up" })) && (await page.getByRole("button", { name: "+ New list" }).count()) === 0);
+  check("…the first can't go up, the last can't go down", await page.getByRole("button", { name: "Move Phone list up" }).isDisabled() && await page.getByRole("button", { name: "Move X list down" }).isDisabled());
+  await page.getByRole("button", { name: "Move X list up" }).click();
+  check("↑ moves it up", await until(async () => (await cardsInOrder()) === "X list | Phone list", 3000));
+  await page.getByRole("button", { name: "Done" }).click();
+  check("Done: back to the lists", await visible(page.getByRole("button", { name: "+ New list" })));
+  check("computer follows the phone", await until(async () => (await regionsInOrder()) === "X list | Phone list", 15000));
+
+  // A new list goes first.
+  await pc.getByRole("button", { name: "+ New list" }).click();
+  await sleep(300);
+  await pc.keyboard.type("Z list");
+  check("a new list goes first", await until(async () => (await regionsInOrder()) === "Z list | X list | Phone list", 5000), await regionsInOrder());
+
   await b.close();
   t.done();
 })().catch(t.crash);

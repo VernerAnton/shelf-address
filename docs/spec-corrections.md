@@ -1068,7 +1068,11 @@ the computer and the phone. Run and the big text box are gone.
 - Lists still go to Deleted lists 12 hours after their last change unless
   kept (§37, Keep until / Don't expire); any to-do change counts as use.
 - `quick_list_items` (migration 0017). Lists from before V37 are turned into
-  to-dos on first use — each line one to-do, what was ticked on the phone in
-  Done — and their text emptied; `text`, `run_text`, `run_at` and `ticks`
+  to-dos on first use — the text box's lines (or, if it was empty, the
+  phone's checklist's) less what was ticked, and everything ticked on the
+  phone in Done — and their text emptied. (V37 itself read only the text
+  box: on the live app that missed list "y"'s two books, emptied from the
+  text box after Run, and "x"'s two ticked ones; they were put back by hand
+  from the before-0017 backup, and V37.1 corrected the rule); `text`, `run_text`, `run_at` and `ticks`
   are no longer used. Offline: as before, every change is kept on the device
   and sent when the connection is back.

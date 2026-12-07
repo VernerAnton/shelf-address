@@ -55,27 +55,41 @@ const fromRow = (r: Row, items: ListItem[]): QuickList => ({
 const ID = /^[A-Za-z0-9-]{8,64}$/;
 const DAY = 24 * 3600 * 1000;
 
-/** A list from before V37: its lines become to-dos (what was ticked on the phone goes to Done), and its text is emptied. */
+/**
+ * A list from before V37 becomes to-dos, and its text is emptied. The phone's
+ * checklist (run_text) and the text box could differ — the text emptied or
+ * changed after Run — so both count: the to-dos are the text box's lines (or,
+ * if it was empty, the checklist's), less any ticked on the phone; Done is
+ * every line ticked on the phone. (V37's first conversion read only the text
+ * box; the lines it missed were put back by hand from the backup.)
+ */
 async function convertOldLists(now: Date) {
   const db = await getDb();
   const { results } = await db
     .prepare("SELECT id, text, run_text, ticks FROM quick_lists WHERE text != '' OR run_text IS NOT NULL")
     .all<{ id: string; text: string; run_text: string | null; ticks: string }>();
   for (const old of results) {
-    const lines = itemsOf(old.text).map(oneLine).filter(Boolean);
+    const typed = itemsOf(old.text).map(oneLine).filter(Boolean);
+    const shown = itemsOf(old.run_text ?? "").map(oneLine).filter(Boolean);
     let ticks: number[] = [];
     try {
-      ticks = old.run_text === null ? [] : carryTicks(itemsOf(old.run_text).map(oneLine), JSON.parse(old.ticks), lines);
+      const t = JSON.parse(old.ticks);
+      if (Array.isArray(t)) ticks = t.filter((n) => Number.isInteger(n) && n >= 0 && n < shown.length);
     } catch {
       // no ticks, then
     }
+    const base = typed.length ? typed : shown;
+    const tickedInBase = new Set(carryTicks(shown, ticks, base));
+    const todo = base.filter((_, i) => !tickedInBase.has(i));
+    const done = ticks.map((i) => shown[i]);
     const at = now.toISOString();
+    const add = (text: string, i: number, doneAt: string | null) =>
+      db
+        .prepare("INSERT INTO quick_list_items (id, list_id, text, position, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), old.id, text, i, at, doneAt);
     await db.batch([
-      ...lines.map((text, i) =>
-        db
-          .prepare("INSERT INTO quick_list_items (id, list_id, text, position, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?)")
-          .bind(crypto.randomUUID(), old.id, text, i, at, ticks.includes(i) ? at : null),
-      ),
+      ...todo.map((text, i) => add(text, i, null)),
+      ...done.map((text, i) => add(text, todo.length + i, at)),
       db.prepare("UPDATE quick_lists SET text = '', run_text = NULL, run_at = NULL, ticks = '[]' WHERE id = ?").bind(old.id),
     ]);
   }

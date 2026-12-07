@@ -39,11 +39,26 @@ const t = suite();
   // (Line breaks made in SQL: a "\n" wouldn't survive the trip through the shell.)
   const oldText = "'- Aapinen' || char(10) || '- Bambi' || char(10) || char(10) || '- Cid'";
   sql(`INSERT INTO quick_lists (id, title, text, run_text, run_at, ticks, created_at, updated_at, position) VALUES ('old-list-0001', 'Old list', ${oldText}, ${oldText}, '${now}', '[1]', '${now}', '${now}', 5)`);
+  // Two more, as found in the live app: the text box emptied after Run (the phone still had the
+  // books), and the text box changed after Run (the phone's ticked books in Done).
+  const nl = (...lines) => lines.map((l) => `'${l}'`).join(" || char(10) || ");
+  sql(`INSERT INTO quick_lists (id, title, text, run_text, run_at, ticks, created_at, updated_at, position) VALUES ('old-list-0002', 'Emptied', '', ${nl("Pekka", "Quo vadis")}, '${now}', '[]', '${now}', '${now}', 6)`);
+  sql(`INSERT INTO quick_lists (id, title, text, run_text, run_at, ticks, created_at, updated_at, position) VALUES ('old-list-0003', 'Changed', ${nl("Nalle Puh")}, ${nl("Oliver Twist", "Ruusun nimi")}, '${now}', '[0]', '${now}', '${now}', 7)`);
   await pc.goto("/lists");
+  const emptied = pc.getByRole("region", { name: "Emptied" });
+  check("old list, text emptied after Run: the phone's books are the to-dos", (await visible(emptied)) && (await rowTexts(emptied, "To do")) === "Pekka | Quo vadis", await rowTexts(emptied, "To do").catch(() => ""));
+  const changed = pc.getByRole("region", { name: "Changed" });
+  check("old list, text changed after Run: the text's lines to do, the phone's ticked one in Done", (await rowTexts(changed, "To do")) === "Nalle Puh" && (await visible(changed.getByText("Done (1)"))));
+  await changed.getByText("Done (1)").click();
+  check("…the ticked one", (await rowTexts(changed, "Done")) === "Oliver Twist", await rowTexts(changed, "Done").catch(() => ""));
+  for (const r of [emptied, changed]) {
+    await r.getByRole("button", { name: "Delete list" }).click();
+    await gone(r);
+  }
   const old = pc.getByRole("region", { name: "Old list" });
   check("old list: its lines are to-dos now", (await visible(old)) && (await rowTexts(old, "To do")) === "Aapinen | Cid", await rowTexts(old, "To do").catch(() => ""));
   check("old list: what was ticked is in Done", await visible(old.getByText("Done (1)")));
-  check("old list: converted once (its text emptied)", await until(() => { const r = lists()[0]; return r.text === "" && r.run_text === null && items("Old list").length === 3; }));
+  check("old list: converted once (its text emptied)", await until(() => { const r = lists().find((l) => l.title === "Old list"); return r.text === "" && r.run_text === null && items("Old list").length === 3; }));
   await old.getByRole("button", { name: "Delete list" }).click();
   await gone(old);
 

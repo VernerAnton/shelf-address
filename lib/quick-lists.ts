@@ -112,6 +112,7 @@ export function patchFrom(body: Record<string, unknown>): ListPatch {
   if (typeof body.title === "string") patch.title = body.title;
   if (typeof body.text === "string") patch.text = body.text;
   if (body.keepUntil === null || typeof body.keepUntil === "string") patch.keepUntil = body.keepUntil;
+  if (typeof body.keepForever === "boolean") patch.keepForever = body.keepForever;
   if (body.run === true) patch.run = true;
   if (body.delete === true) patch.delete = true;
   if (body.restore === true) patch.restore = true;

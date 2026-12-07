@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuickLists } from "@/lib/client/quick-lists";
-import { expiresAt, itemsOf, KEEP_UNTIL_MAX_DAYS, runState, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
+import { TrashIcon } from "@/components/icons";
+import { expiresAt, itemsOf, KEEP_UNTIL_MAX_DAYS, keptForever, runState, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
 
 /**
  * Lists (docs/spec-corrections.md §37), in Sections: quick lists for trips to
@@ -36,6 +37,7 @@ const dateValue = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pa
 const titleOf = (l: QuickList) => l.title.trim() || "Untitled list";
 
 function timeLeft(list: QuickList, now: number): string {
+  if (keptForever(list)) return "Doesn't expire";
   const until = expiresAt(list);
   if (list.keepUntil && list.keepUntil === until) return `Kept until ${day(until)}`;
   const minutes = Math.max(0, Math.round((Date.parse(until) - now) / 60000));
@@ -261,7 +263,7 @@ function ListEditor({
   );
 }
 
-/** "Deleted in 11 h", Keep until a day, and Delete. */
+/** "Deleted in 11 h", Keep until a day, Don't expire, and Delete (a bin, V35.2). */
 function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChange: (patch: ListPatch) => void }) {
   const today = new Date(now);
   const max = new Date(now + (KEEP_UNTIL_MAX_DAYS - 1) * 24 * 3600 * 1000);
@@ -277,7 +279,7 @@ function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChan
           aria-label="Keep until"
           min={dateValue(today)}
           max={dateValue(max)}
-          value={list.keepUntil ? dateValue(new Date(list.keepUntil)) : ""}
+          value={list.keepUntil && !keptForever(list) ? dateValue(new Date(list.keepUntil)) : ""}
           onChange={(e) => {
             const [y, m, d] = e.target.value.split("-").map(Number);
             // The end of that day, on this device's clock.
@@ -286,13 +288,23 @@ function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChan
           className="h-9 rounded-lg border border-line bg-background px-2 text-foreground"
         />
       </label>
-      {list.keepUntil && (
+      {list.keepUntil && !keptForever(list) && (
         <button type="button" onClick={() => onChange({ keepUntil: null })} className="h-9 rounded-lg px-2 text-accent">
           Don&apos;t keep
         </button>
       )}
-      <button type="button" onClick={() => onChange({ delete: true })} className="ml-auto h-9 rounded-lg border border-line px-3 text-danger">
-        Delete list
+      <label className="flex h-9 cursor-pointer items-center gap-1.5 text-muted">
+        <input type="checkbox" checked={keptForever(list)} onChange={(e) => onChange({ keepForever: e.target.checked })} className="size-4.5 accent-accent" />
+        Don&apos;t expire
+      </label>
+      <button
+        type="button"
+        onClick={() => onChange({ delete: true })}
+        aria-label="Delete list"
+        title="Delete list (it goes to Deleted lists for 30 days)"
+        className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-lg text-danger hover:bg-danger/10"
+      >
+        <TrashIcon className="size-5" />
       </button>
     </div>
   );

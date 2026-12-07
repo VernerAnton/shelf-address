@@ -141,6 +141,23 @@ const t = suite();
   check("Restore: back in use", await visible(pc.getByRole("region", { name: "Y list" })));
   check("Restore: a fresh 12 hours", await until(() => !rows()[1].deleted_at) && /Deleted in 1[12] h/.test(await pc.getByRole("region", { name: "Y list" }).getByLabel("Kept for").innerText()));
 
+  // --- Don't expire (V35.2): ticked, a list stays however long it's left; unticked, the 12 hours again.
+  const yList = pc.getByRole("region", { name: "Y list" });
+  await yList.getByRole("checkbox", { name: "Don't expire" }).check();
+  check("Don't expire: says so", await visible(yList.getByText("Doesn't expire")));
+  check("Don't expire: saved", await until(() => rows()[1].keep_until === "9999-12-31T23:59:59.999Z"));
+  sql(`UPDATE quick_lists SET updated_at = '${new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString()}' WHERE title = 'Y list'`);
+  await pc.reload();
+  check("Don't expire: still there a month later", await visible(yList.getByText("Doesn't expire")) && !rows()[1].deleted_at);
+  check("…still ticked after reloading", await yList.getByRole("checkbox", { name: "Don't expire" }).isChecked());
+  check("…and no date in Keep until", (await yList.getByLabel("Keep until").inputValue()) === "");
+  await page.goto("/lists");
+  check("phone card: doesn't expire", /Doesn't expire/.test(await cards.getByRole("button", { name: /Y list/ }).innerText()));
+  await yList.getByRole("checkbox", { name: "Don't expire" }).uncheck();
+  check("unticked: 12 hours again, from now", await visible(yList.getByText(/Deleted in 1[12] h/)) && await until(() => rows()[1].keep_until === null));
+  const bin = yList.getByRole("button", { name: "Delete list" });
+  check("Delete is a bin icon (no words)", (await bin.innerText()).trim() === "" && (await bin.locator("svg").count()) === 1);
+
   // --- Delete: to Deleted lists, not gone.
   await pc.getByRole("region", { name: "Y list" }).getByRole("button", { name: "Delete list" }).click();
   check("Delete: off the page", await gone(pc.getByRole("region", { name: "Y list" })));

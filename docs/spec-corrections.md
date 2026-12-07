@@ -1018,6 +1018,10 @@ Lists).
   that day (on Saturday for Monday's trip). Deleted lists (expired or
   deleted by hand) are kept 30 days, each with **Restore**, which gives a
   fresh 12 hours. Done lazily on each request — no scheduled job.
+- **Don't expire** (V35.2): a checkbox beside Keep until; ticked, the list
+  stays until deleted by hand (stored as a Keep until of 9999-12-31, so the
+  sweep needs no special case); unticked, the 12 hours start again. Delete
+  list is a red bin icon, to save room.
 - **No signal:** every change shows at once and is queued on the device
   (IndexedDB `lists:outbox`, the lists in `lists:cache`), sent in order when
   the connection is back. A tick names the Run it was made on, so a tick

@@ -36,6 +36,8 @@ export type ListPatch = {
   text?: string;
   /** End of the chosen day (an instant), or null to stop keeping it. */
   keepUntil?: string | null;
+  /** "Don't expire" (V35.2): kept until deleted by hand — or, unticked, back to the 12 hours. */
+  keepForever?: boolean;
   /** Run: the text becomes the phone's checkboxes. */
   run?: boolean;
   tick?: { runAt: string; index: number; checked: boolean };
@@ -49,6 +51,12 @@ export const TITLE_MAX = 120;
 export const LIST_TEXT_MAX = 20000;
 /** How far ahead "Keep until" may go. */
 export const KEEP_UNTIL_MAX_DAYS = 60;
+/**
+ * "Don't expire": stored as a Keep until no list will ever reach, so the
+ * 12-hour sweep passes it by with no special case (and no new column).
+ */
+export const FOREVER = "9999-12-31T23:59:59.999Z";
+export const keptForever = (list: Pick<QuickList, "keepUntil">) => list.keepUntil === FOREVER;
 
 const HOUR = 3600 * 1000;
 
@@ -157,6 +165,7 @@ export function applyPatch(list: QuickList, patch: ListPatch, now: string): Quic
       next.keepUntil = new Date(at).toISOString();
     } else next.keepUntil = null;
   }
+  if (patch.keepForever !== undefined) next.keepUntil = patch.keepForever ? FOREVER : null;
   if (patch.run) {
     next.ticks = list.runText === null ? [] : carryTicks(itemsOf(list.runText), list.ticks, itemsOf(next.text));
     next.runText = next.text;

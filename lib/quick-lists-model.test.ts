@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPatch, carryTicks, expiresAt, itemsOf, newList, runState } from "./quick-lists-model";
+import { applyPatch, carryTicks, expiresAt, itemsOf, keptForever, newList, runState } from "./quick-lists-model";
 
 const T0 = "2026-12-05T10:00:00.000Z";
 const T1 = "2026-12-05T11:00:00.000Z";
@@ -68,6 +68,16 @@ describe("applyPatch", () => {
     expect(expiresAt(kept)).toBe("2026-12-07T21:59:59.999Z");
     // A Keep until earlier than the 12 hours doesn't shorten them.
     expect(expiresAt(applyPatch(list, { keepUntil: "2026-12-05T12:00:00.000Z" }, T1))).toBe("2026-12-05T23:00:00.000Z");
+  });
+
+  it("Don't expire: never runs out; unticked, back to 12 hours from then", () => {
+    const kept = applyPatch(base(), { keepForever: true }, T1);
+    expect(keptForever(kept)).toBe(true);
+    expect(expiresAt(kept) > "9000").toBe(true);
+    const back = applyPatch(kept, { keepForever: false }, T2);
+    expect(keptForever(back)).toBe(false);
+    expect(back.keepUntil).toBeNull();
+    expect(expiresAt(back)).toBe("2026-12-06T00:00:00.000Z");
   });
 
   it("refuses Keep until too far ahead", () => {

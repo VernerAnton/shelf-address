@@ -598,41 +598,62 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
     refocus.current = null;
   }, [lists]);
 
+  // The latest lists and onMove, for the page-wide drag listeners below.
+  const latest = useRef({ lists, onMove });
   useEffect(() => {
-    if (!drag) return;
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && update(null, true);
+    latest.current = { lists, onMove };
+  });
+
+  /*
+   * While dragging, the page listens — not the grip (V37.2). Moving a list moves
+   * its grip on the page, and the browser can then lose the grip's hold on the
+   * pointer: the let-go went unnoticed, the list stayed marked, and the new place
+   * was never saved.
+   */
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    const onPointerMove = (e: globalThis.PointerEvent) => {
+      const now = dragRef.current;
+      if (!now || !grid.current) return;
+      // The list under the pointer (or, between them, the nearest) is where it would land.
+      let best: { id: string; distance: number } | null = null;
+      for (const el of grid.current.querySelectorAll<HTMLElement>("[data-list-id]")) {
+        const r = el.getBoundingClientRect();
+        const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+        const dy = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+        const distance = Math.hypot(dx, dy);
+        if (!best || distance < best.distance) best = { id: el.dataset.listId!, distance };
+      }
+      if (!best || best.id === now.id) return;
+      // From the drag as it is now, not as last drawn (a slide may still be under way).
+      const index = moved(latest.current.lists, now.id, now.index).findIndex((l) => l.id === best.id);
+      if (index >= 0 && index !== now.index) update({ id: now.id, index }, true);
+    };
+    const onUp = () => {
+      const now = dragRef.current;
+      if (!now) return;
+      update(null);
+      latest.current.onMove(now.id, now.index);
+    };
+    const onCancel = () => update(null, true);
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onCancel();
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [drag]);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [dragging]);
 
   const onPointerDown = (e: PointerEvent<HTMLButtonElement>, id: string) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
     update({ id, index: lists.findIndex((l) => l.id === id) });
-  };
-  const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
-    const now = dragRef.current;
-    if (!now || !grid.current) return;
-    // The list under the pointer (or, between them, the nearest) is where it would land.
-    let best: { id: string; distance: number } | null = null;
-    for (const el of grid.current.querySelectorAll<HTMLElement>("[data-list-id]")) {
-      const r = el.getBoundingClientRect();
-      const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
-      const dy = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
-      const distance = Math.hypot(dx, dy);
-      if (!best || distance < best.distance) best = { id: el.dataset.listId!, distance };
-    }
-    if (!best || best.id === now.id) return;
-    // From the drag as it is now, not as last drawn (a slide may still be under way).
-    const index = moved(lists, now.id, now.index).findIndex((l) => l.id === best.id);
-    if (index >= 0 && index !== now.index) update({ id: now.id, index }, true);
-  };
-  const onPointerUp = () => {
-    const now = dragRef.current;
-    if (!now) return;
-    update(null);
-    onMove(now.id, now.index);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, id: string) => {
     const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
@@ -664,9 +685,6 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
                 aria-label={`Move ${titleOf(list)}`}
                 title="Drag to move this list (or use the arrow keys)"
                 onPointerDown={(e) => onPointerDown(e, list.id)}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={() => update(null)}
                 onKeyDown={(e) => onKeyDown(e, list.id)}
                 className={`flex h-11 w-7 shrink-0 touch-none items-center justify-center rounded-lg text-muted hover:bg-line/50 hover:text-foreground ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
               >

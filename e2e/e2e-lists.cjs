@@ -225,8 +225,14 @@ const t = suite();
   await pc.mouse.down();
   await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "Phone list" }))), { steps: 12 });
   check("dragging: the others make room at once", await until(async () => (await regionsInOrder()) === "X list | Phone list", 3000));
+  // Let go over the other list, away from the grip (V37.2: this let-go went unnoticed in Chrome —
+  // the list stayed marked, and the new place was never saved).
+  check("while dragging: the list is marked", await pc.getByRole("region", { name: "X list" }).evaluate((e) => e.className.includes("ring-2")));
   await pc.mouse.up();
+  check("let go: no longer marked", await until(() => pc.getByRole("region", { name: "X list" }).evaluate((e) => !e.className.includes("ring-2")), 3000));
   check("let go: saved", await until(() => sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position").map((r) => r.title).join(",") === "X list,Phone list"));
+  await pc.reload();
+  check("…and still in that order after a reload", await until(async () => (await regionsInOrder()) === "X list | Phone list", 10000), await regionsInOrder());
   check("phone: the same order", await until(async () => (await cardsInOrder()) === "X list | Phone list", 15000), await cardsInOrder());
   await pc.mouse.move(...(await centre(grip("Phone list"))));
   await pc.mouse.down();

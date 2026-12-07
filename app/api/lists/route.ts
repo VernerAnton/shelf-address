@@ -15,7 +15,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await readJson(request);
-    return Response.json({ list: await createList(body.id, body.title, body.text) }, { status: 201, headers: NO_STORE });
+    return Response.json({ list: await createList(body.id, body.title, body.position) }, { status: 201, headers: NO_STORE });
   } catch (error) {
     return listError(error);
   }

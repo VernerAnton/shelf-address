@@ -73,9 +73,13 @@ const t = suite();
   // Tapped again if the first tap is lost, or can't happen yet (the page can still be starting up).
   for (let i = 0; i < 3 && !/\/extract\/bookops$/.test(page.url()); i++) {
     await sub.getByRole("link", { name: "BookOps" }).click({ timeout: 15000 }).catch(() => {});
-    await page.waitForURL(/\/extract\/bookops$/, { timeout: 10000 }).catch(() => {});
+    await page.waitForURL(/\/extract\/bookops$/, { timeout: 20000 }).catch(() => {});
   }
-  check("phone: BookOps opens from the row, marked", await visible(page.getByRole("heading", { name: "BookOps" })) && (await current(sub)) === "BookOps" && (await current(main)) === "Extract");
+  // The suite's first page on a just-started test server, often beside two others starting up: given time.
+  const opened = await visible(page.getByRole("heading", { name: "BookOps" }), 45000);
+  // What it saw, should this fail (it has, now and then, on a busy test machine).
+  const saw = async () => JSON.stringify({ url: page.url(), heading: opened, sub: await current(sub).catch((e) => String(e).slice(0, 80)), main: await current(main).catch(() => "?") });
+  check("phone: BookOps opens from the row, marked", opened && (await current(sub)) === "BookOps" && (await current(main)) === "Extract", await saw());
   await page.goto("/extract/saved");
   check("Saved texts counts as Text Extract", (await current(sub)) === "Text Extract");
 

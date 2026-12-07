@@ -1,25 +1,33 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { useQuickLists } from "@/lib/client/quick-lists";
-import { expiresAt, itemsOf, KEEP_UNTIL_MAX_DAYS, runState, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
+import { GripIcon, TrashIcon } from "@/components/icons";
+import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
 
 /**
- * Lists (docs/spec-corrections.md §37), in Sections: quick lists for trips to
+ * Lists (docs/spec-corrections.md §37–§39), in Sections: lists for trips to
  * the warehouses.
  *
- * Computer: the lists side by side, each a title and a text box, with Run at
- * the bottom. Run sends the list to the phone as checkboxes; the computer's
- * view stays the same, apart from a note saying whether the phone has the
- * latest (edit after Run, and Run again to update the phone).
+ * Each list is a to-do list (V37, §39), the same on the computer and the
+ * phone: "Add a to-do" adds one thing (pasted line breaks become spaces); a
+ * tick crosses it out and fills it red, left to right, for 3 seconds — untick
+ * meanwhile and it stays — then it goes to the list's own Done (kept 30 days;
+ * untick there to bring it back). A to-do is edited from ⋯ on the computer, by
+ * a long press on the phone.
  *
- * Phone: all the lists; open one to tick it off. A list that hasn't been run
- * shows the same text box as the computer (Run is there too). Edit, where Run
- * was, opens the text box again; Run puts the checkboxes back.
+ * Computer: the lists side by side. Phone: all the lists; open one.
  *
  * A list goes to Deleted lists 12 hours after its last change, unless "Keep
- * until" says a later day; Deleted lists keeps it 30 days, with Restore.
+ * until" says a later day or "Don't expire" is ticked; Deleted lists keeps it
+ * 30 days, with Restore.
+ *
+ * Order (§38): the same everywhere — left to right on the computer, top to
+ * bottom on the phone. It's set on the computer: drag a list by its grip (or
+ * move it with the arrow keys on the grip). The phone's Reorder went in V37 —
+ * the computer is where the lists are arranged.
  */
 
 const WIDE = "(min-width: 768px)";
@@ -29,18 +37,30 @@ const subscribeWide = (onChange: () => void) => {
   return () => query.removeEventListener("change", onChange);
 };
 
+const FINISH_MS = 3000;
+const LONG_PRESS_MS = 500;
+
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const dayAndTime = (iso: string) => `${day(iso)} ${new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 /** The device's own calendar day of an instant, as a date field wants it. */
 const dateValue = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const titleOf = (l: QuickList) => l.title.trim() || "Untitled list";
+/** Line breaks (a paste) become spaces as they arrive: a to-do is one line. */
+const noBreaks = (text: string) => text.replace(/[ \t]*[\r\n]+[ \t]*/g, " ");
 
 function timeLeft(list: QuickList, now: number): string {
+  if (keptForever(list)) return "Doesn't expire";
   const until = expiresAt(list);
   if (list.keepUntil && list.keepUntil === until) return `Kept until ${day(until)}`;
   const minutes = Math.max(0, Math.round((Date.parse(until) - now) / 60000));
   if (minutes >= 60) return `Deleted in ${Math.floor(minutes / 60)} h`;
   return minutes > 0 ? `Deleted in ${minutes} min` : "Being deleted";
+}
+
+function counts(list: QuickList): string {
+  const { todo, done } = split(list);
+  if (!todo.length && !done.length) return "Empty";
+  return `${todo.length} to do${done.length ? ` · ${done.length} done` : ""}`;
 }
 
 /** A clock for "Deleted in …", once a minute. */
@@ -53,6 +73,61 @@ function useNow() {
   return now;
 }
 
+type Change = (listId: string, patch: ListPatch) => void;
+
+/**
+ * Ticked to-dos on their way to Done: 3 seconds each, unless unticked. Leaving
+ * the page (or the app) sends them at once, so a tick is never lost.
+ */
+function useFinishing(change: Change) {
+  const [finishing, setFinishing] = useState<Record<string, true>>({});
+  const timers = useRef(new Map<string, { listId: string; timer: ReturnType<typeof setTimeout> }>());
+  const changeRef = useRef(change);
+  useEffect(() => {
+    changeRef.current = change;
+  });
+
+  const forget = (itemId: string) => {
+    const t = timers.current.get(itemId);
+    if (t) clearTimeout(t.timer);
+    timers.current.delete(itemId);
+    setFinishing((f) => {
+      const rest = { ...f };
+      delete rest[itemId];
+      return rest;
+    });
+  };
+  const finish = (itemId: string) => {
+    const t = timers.current.get(itemId);
+    if (!t) return;
+    forget(itemId);
+    changeRef.current(t.listId, { done: { id: itemId, done: true } });
+  };
+
+  useEffect(() => {
+    const all = timers.current;
+    const now = () => [...all.keys()].forEach(finish);
+    const onHide = () => document.visibilityState === "hidden" && now();
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      now();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once; `finish` reads only refs
+  }, []);
+
+  return {
+    finishing,
+    start: (listId: string, itemId: string) => {
+      if (timers.current.has(itemId)) return;
+      timers.current.set(itemId, { listId, timer: setTimeout(() => finish(itemId), FINISH_MS) });
+      setFinishing((f) => ({ ...f, [itemId]: true }));
+    },
+    cancel: forget,
+  };
+}
+type Finishing = ReturnType<typeof useFinishing>;
+
 const BUTTON = "h-11 rounded-xl px-4 font-medium disabled:opacity-40";
 const QUIET = "text-sm text-muted";
 
@@ -64,6 +139,7 @@ export function ListsScreen() {
   const openId = params.get("list");
   const [focusId, setFocusId] = useState<string | null>(null);
   const openedHere = useRef(false);
+  const finishing = useFinishing(store.change);
 
   const titles = [...new Set([...store.lists, ...store.deleted].map((l) => l.title.trim()).filter(Boolean))].slice(0, 8);
 
@@ -108,6 +184,10 @@ export function ListsScreen() {
     </datalist>
   );
 
+  const body = (list: QuickList, grip?: ReactNode) => (
+    <ListBody list={list} now={now} wide={wide} grip={grip} autoFocus={focusId === list.id} finishing={finishing} onChange={(p) => store.change(list.id, p)} />
+  );
+
   // Phone, one list open.
   const opened = !wide && openId ? store.lists.find((l) => l.id === openId) : undefined;
   if (!wide && openId) {
@@ -121,7 +201,9 @@ export function ListsScreen() {
           All lists
         </button>
         {opened ? (
-          <PhoneList key={opened.id} list={opened} now={now} pending={store.pending.has(opened.id)} autoFocus={focusId === opened.id} onChange={(p) => store.change(opened.id, p)} />
+          <section aria-label={titleOf(opened)} className="flex flex-col gap-3">
+            {body(opened)}
+          </section>
         ) : (
           <p className={QUIET}>This list isn&apos;t here any more — it may have been deleted. Deleted lists are under All lists.</p>
         )}
@@ -144,132 +226,267 @@ export function ListsScreen() {
       {store.lists.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line p-6 text-center text-muted">
           <p className="font-medium text-foreground">No lists</p>
-          <p className="mt-1 text-sm">Make one for a trip to a warehouse: paste what to fetch, one per line. Lists go away by themselves 12 hours after they were last used.</p>
+          <p className="mt-1 text-sm">Make one for a trip to a warehouse and add what to fetch. Lists go away by themselves 12 hours after they were last used.</p>
         </div>
       ) : wide ? (
-        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {store.lists.map((list) => (
-            <section key={list.id} aria-label={titleOf(list)} className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-3">
-              <ListEditor list={list} now={now} pending={store.pending.has(list.id)} autoFocus={focusId === list.id} onChange={(p) => store.change(list.id, p)} tall />
-            </section>
-          ))}
-        </div>
+        <Board lists={store.lists} onMove={store.move} render={body} />
       ) : (
         <ul aria-label="Lists" className="flex flex-col gap-2">
-          {store.lists.map((list) => {
-            const items = list.runText === null ? itemsOf(list.text) : itemsOf(list.runText);
-            const left = list.runText === null ? null : items.length - list.ticks.length;
-            return (
-              <li key={list.id}>
-                <button type="button" onClick={() => open(list.id)} className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{titleOf(list)}</span>
-                    <span className={`block ${QUIET}`}>
-                      {left === null ? `Not run yet · ${items.length} ${items.length === 1 ? "line" : "lines"}` : left === 0 ? "All ticked ✓" : `${left} of ${items.length} left`} · {timeLeft(list, now)}
-                    </span>
+          {store.lists.map((list) => (
+            <li key={list.id}>
+              <button type="button" onClick={() => open(list.id)} className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{titleOf(list)}</span>
+                  <span className={`block ${QUIET}`}>
+                    {counts(list)} · {timeLeft(list, now)}
                   </span>
-                  <span aria-hidden className="text-muted">
-                    ›
-                  </span>
-                </button>
-              </li>
-            );
-          })}
+                </span>
+                <span aria-hidden className="text-muted">
+                  ›
+                </span>
+              </button>
+            </li>
+          ))}
         </ul>
       )}
 
-      <Deleted lists={store.deleted} onRestore={(id) => store.change(id, { restore: true })} />
+      <Deleted lists={store.deleted} onRestore={store.restore} />
     </main>
   );
 }
 
-/** Title, text box, Run, and the list's keeping. The whole of a list on the computer; on the phone, a list not yet run (or being edited). */
-function ListEditor({
+/** A list: its title, its to-dos (and Done), adding one, and its keeping. The same on the computer and the phone. */
+function ListBody({
   list,
   now,
-  pending,
-  onChange,
+  wide,
+  grip,
   autoFocus,
-  tall = false,
-  onRun,
-  extra,
+  finishing,
+  onChange,
 }: {
   list: QuickList;
   now: number;
-  /** Changes of this list not on the server yet. */
-  pending: boolean;
+  wide: boolean;
+  /** The computer's handle for moving the list (§38), before the title. */
+  grip?: ReactNode;
+  autoFocus: boolean;
+  finishing: Finishing;
   onChange: (patch: ListPatch) => void;
-  autoFocus?: boolean;
-  tall?: boolean;
-  onRun?: () => void;
-  extra?: React.ReactNode;
 }) {
-  const state = runState(list);
-  const ticked = list.runText === null ? 0 : list.ticks.length;
-  const runItems = list.runText === null ? 0 : itemsOf(list.runText).length;
-  // Run answers on the button itself (V35.1): "Sending…" at once, then green "✓ Sent to the phone"
-  // once the server has it (without signal it stays "Sending…" until it does).
-  const [ran, setRan] = useState(false);
-  const sent = ran && !pending;
-  useEffect(() => {
-    if (!sent) return;
-    const t = setTimeout(() => setRan(false), 2200);
-    return () => clearTimeout(t);
-  }, [sent]);
+  const { todo, done } = split(list);
+  const addRef = useRef<HTMLTextAreaElement>(null);
   return (
     <>
-      <input
-        aria-label="Title"
-        list="list-titles"
-        value={list.title}
-        placeholder="Title, e.g. the warehouse"
-        autoFocus={autoFocus}
-        autoComplete="off"
-        onChange={(e) => onChange({ title: e.target.value })}
-        className="h-11 w-full rounded-xl border border-line bg-background px-3 text-lg font-semibold outline-none focus:border-accent"
-      />
-      <textarea
-        aria-label="List"
-        value={list.text}
-        placeholder={"Paste or type here — one thing per line.\nRun turns the lines into checkboxes on the phone."}
-        onChange={(e) => onChange({ text: e.target.value })}
-        className={`w-full resize-y rounded-xl border border-line bg-background p-3 text-base leading-relaxed outline-none focus:border-accent ${tall ? "h-[max(16rem,calc(100dvh-27rem))]" : "h-[45dvh]"}`}
-      />
-      <p aria-label="On the phone" className={QUIET}>
-        {state === "not-run"
-          ? "Not run yet — the phone shows it as text."
-          : state === "on-phone"
-            ? `On the phone as checkboxes ✓${runItems ? ` · ${ticked} of ${runItems} ticked` : ""}`
-            : `Changed since Run — press Run again to update the phone.${runItems ? ` ${ticked} of ${runItems} ticked.` : ""}`}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            onChange({ run: true });
-            setRan(true);
-            onRun?.();
+      <div className="flex items-center gap-1">
+        {grip}
+        <input
+          aria-label="Title"
+          list="list-titles"
+          value={list.title}
+          placeholder="Title, e.g. the warehouse"
+          autoFocus={autoFocus}
+          autoComplete="off"
+          enterKeyHint="next"
+          onChange={(e) => onChange({ title: e.target.value })}
+          onKeyDown={(e) => {
+            // Enter: on to adding the first thing.
+            if (e.key === "Enter") {
+              e.preventDefault();
+              addRef.current?.focus();
+            }
           }}
-          className={`${BUTTON} min-w-28 flex-1 transition-colors ${sent ? "animate-pop bg-isbn text-isbn-contrast" : "bg-accent text-accent-contrast"}`}
-        >
-          {ran ? (sent ? "✓ Sent to the phone" : "Sending…") : state === "changed" ? "Run again" : "Run"}
-        </button>
-        {extra}
+          className="h-11 w-full min-w-0 rounded-xl border border-line bg-background px-3 text-lg font-semibold outline-none focus:border-accent"
+        />
       </div>
+      <div className={`flex flex-wrap justify-between gap-x-3 ${QUIET}`}>
+        <p aria-label="Count">{counts(list)}</p>
+        <span aria-label="Kept for">{timeLeft(list, now)}</span>
+      </div>
+
+      {todo.length > 0 ? (
+        <ul aria-label="To do" className={`flex flex-col divide-y divide-line rounded-xl border border-line bg-background ${wide ? "max-h-[calc(100dvh-25rem)] overflow-y-auto" : ""}`}>
+          {todo.map((item) => (
+            <TodoRow
+              key={item.id}
+              item={item}
+              wide={wide}
+              ticking={Boolean(finishing.finishing[item.id])}
+              onTick={(on) => (on ? finishing.start(list.id, item.id) : finishing.cancel(item.id))}
+              onChange={onChange}
+            />
+          ))}
+        </ul>
+      ) : (
+        <p className={`rounded-xl border border-dashed border-line px-3 py-3 ${QUIET}`}>{done.length ? "All done ✓" : "Nothing yet — add the first thing below."}</p>
+      )}
+
+      <AddBox inputRef={addRef} onAdd={(text) => onChange({ add: { id: crypto.randomUUID(), text } })} />
+
+      {done.length > 0 && (
+        <details className="rounded-xl border border-line">
+          <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">Done ({done.length})</summary>
+          <ul aria-label="Done" className="flex flex-col divide-y divide-line border-t border-line">
+            {done.map((item) => (
+              <TodoRow key={item.id} item={item} wide={wide} ticking={false} onTick={(on) => !on && onChange({ done: { id: item.id, done: false } })} onChange={onChange} />
+            ))}
+          </ul>
+          <p className={`px-3 py-2 ${QUIET}`}>Kept 30 days. Untick one to put it back on the list.</p>
+        </details>
+      )}
+
       <Keeping list={list} now={now} onChange={onChange} />
     </>
   );
 }
 
-/** "Deleted in 11 h", Keep until a day, and Delete. */
+/** A textarea as tall as its text: one line until a long to-do wraps. */
+function FitTextarea({ inputRef, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { inputRef?: React.RefObject<HTMLTextAreaElement | null> }) {
+  const own = useRef<HTMLTextAreaElement>(null);
+  const ref = inputRef ?? own;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [props.value, ref]);
+  return <textarea ref={ref} rows={1} {...props} className={`resize-none overflow-hidden ${props.className ?? ""}`} />;
+}
+
+/** "Add a to-do": one thing at a time; Enter or Add puts it at the end of the list. */
+function AddBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLTextAreaElement | null>; onAdd: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const add = () => {
+    if (!text.trim()) return;
+    onAdd(text);
+    setText("");
+    inputRef.current?.focus();
+  };
+  return (
+    <div className="flex items-end gap-2">
+      <FitTextarea
+        inputRef={inputRef}
+        aria-label="Add a to-do"
+        placeholder="Add a to-do…"
+        value={text}
+        enterKeyHint="done"
+        onChange={(e) => setText(noBreaks(e.target.value))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add();
+          }
+        }}
+        className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-background px-3 py-2.5 text-base leading-snug outline-none focus:border-accent"
+      />
+      <button type="button" onClick={add} disabled={!text.trim()} className={`${BUTTON} shrink-0 bg-accent text-accent-contrast`}>
+        Add
+      </button>
+    </div>
+  );
+}
+
+/**
+ * One to-do. Ticked, it's crossed out and fills red left to right for 3
+ * seconds before it goes to Done. ⋯ (computer) or a long press (phone) opens it
+ * for editing: change the text, or delete it.
+ */
+function TodoRow({ item, wide, ticking, onTick, onChange }: { item: ListItem; wide: boolean; ticking: boolean; onTick: (on: boolean) => void; onChange: (patch: ListPatch) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const done = Boolean(item.doneAt);
+  const checked = done || ticking;
+
+  const stopPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const save = () => {
+    if (editing === null || !editing.trim()) return;
+    if (editing.trim() !== item.text) onChange({ edit: { id: item.id, text: editing } });
+    setEditing(null);
+  };
+
+  if (editing !== null) {
+    return (
+      <li className="flex flex-col gap-2 bg-surface p-2.5">
+        <FitTextarea
+          aria-label="Edit to-do"
+          autoFocus
+          value={editing}
+          onChange={(e) => setEditing(noBreaks(e.target.value))}
+          onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              save();
+            }
+            if (e.key === "Escape") setEditing(null);
+          }}
+          className="min-h-11 w-full rounded-lg border border-accent bg-background px-3 py-2.5 text-base leading-snug outline-none"
+        />
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={save} disabled={!editing.trim()} className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-accent-contrast disabled:opacity-40">
+            Save
+          </button>
+          <button type="button" onClick={() => setEditing(null)} className="h-10 rounded-lg border border-line px-4 text-sm">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange({ remove: { id: item.id } })}
+            aria-label="Delete to-do"
+            title="Delete this to-do"
+            className="ml-auto flex size-10 items-center justify-center rounded-lg text-danger hover:bg-danger/10"
+          >
+            <TrashIcon className="size-5" />
+          </button>
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <li
+      className="relative flex items-center gap-1 overflow-hidden select-none [-webkit-touch-callout:none]"
+      // The phone's long press: half a second without moving opens it for editing.
+      onPointerDown={(e) => {
+        if (wide || e.pointerType === "mouse" || (e.target as HTMLElement).closest("input,button")) return;
+        press.current = { x: e.clientX, y: e.clientY, timer: setTimeout(() => (stopPress(), setEditing(item.text)), LONG_PRESS_MS) };
+      }}
+      onPointerMove={(e) => press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10 && stopPress()}
+      onPointerUp={stopPress}
+      onPointerCancel={stopPress}
+      onContextMenu={(e) => !wide && e.preventDefault()}
+    >
+      {ticking && <span aria-hidden className="absolute inset-y-0 left-0 animate-fill bg-danger/20" />}
+      <label className="relative flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 pl-3">
+        <input type="checkbox" checked={checked} onChange={(e) => onTick(e.target.checked)} className="size-5.5 shrink-0 accent-accent" />
+        <span className={`min-w-0 text-base break-words ${checked ? "text-muted line-through" : ""}`}>{item.text}</span>
+      </label>
+      {wide ? (
+        <button
+          type="button"
+          onClick={() => setEditing(item.text)}
+          aria-label={`Edit ${item.text}`}
+          title="Edit or delete"
+          className="relative mr-1 flex size-9 shrink-0 items-center justify-center rounded-lg text-xl leading-none text-muted hover:bg-line/50 hover:text-foreground"
+        >
+          ⋯
+        </button>
+      ) : (
+        <span className="w-2 shrink-0" />
+      )}
+    </li>
+  );
+}
+
+/** Keep until a day, Don't expire, and Delete (a bin, V35.2) — on one row. */
 function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChange: (patch: ListPatch) => void }) {
   const today = new Date(now);
   const max = new Date(now + (KEEP_UNTIL_MAX_DAYS - 1) * 24 * 3600 * 1000);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-      <span aria-label="Kept for" className="text-muted">
-        {timeLeft(list, now)}
-      </span>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-sm">
       <label className="flex items-center gap-1.5 text-muted">
         Keep until
         <input
@@ -277,7 +494,7 @@ function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChan
           aria-label="Keep until"
           min={dateValue(today)}
           max={dateValue(max)}
-          value={list.keepUntil ? dateValue(new Date(list.keepUntil)) : ""}
+          value={list.keepUntil && !keptForever(list) ? dateValue(new Date(list.keepUntil)) : ""}
           onChange={(e) => {
             const [y, m, d] = e.target.value.split("-").map(Number);
             // The end of that day, on this device's clock.
@@ -286,77 +503,29 @@ function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChan
           className="h-9 rounded-lg border border-line bg-background px-2 text-foreground"
         />
       </label>
-      {list.keepUntil && (
+      {list.keepUntil && !keptForever(list) && (
         <button type="button" onClick={() => onChange({ keepUntil: null })} className="h-9 rounded-lg px-2 text-accent">
           Don&apos;t keep
         </button>
       )}
-      <button type="button" onClick={() => onChange({ delete: true })} className="ml-auto h-9 rounded-lg border border-line px-3 text-danger">
-        Delete list
+      <label className="flex h-9 cursor-pointer items-center gap-1.5 text-muted">
+        <input type="checkbox" checked={keptForever(list)} onChange={(e) => onChange({ keepForever: e.target.checked })} className="size-4.5 accent-accent" />
+        Don&apos;t expire
+      </label>
+      <button
+        type="button"
+        onClick={() => onChange({ delete: true })}
+        aria-label="Delete list"
+        title="Delete list (it goes to Deleted lists for 30 days)"
+        className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-lg text-danger hover:bg-danger/10"
+      >
+        <TrashIcon className="size-5" />
       </button>
     </div>
   );
 }
 
-/** One list on the phone: checkboxes once it's run, the text box until then (and while editing). */
-function PhoneList({ list, now, pending, onChange, autoFocus }: { list: QuickList; now: number; pending: boolean; onChange: (patch: ListPatch) => void; autoFocus: boolean }) {
-  const [editing, setEditing] = useState(false);
-  if (list.runText === null || editing) {
-    return (
-      <ListEditor
-        list={list}
-        now={now}
-        pending={pending}
-        autoFocus={autoFocus}
-        onChange={onChange}
-        onRun={() => setEditing(false)}
-        extra={
-          editing && (
-            <button type="button" onClick={() => setEditing(false)} className={`${BUTTON} border border-line bg-surface`}>
-              Back to checklist
-            </button>
-          )
-        }
-      />
-    );
-  }
-  const items = itemsOf(list.runText);
-  const ticked = new Set(list.ticks);
-  const left = items.length - list.ticks.length;
-  return (
-    <>
-      <h1 className="text-2xl font-semibold tracking-tight">{titleOf(list)}</h1>
-      <p aria-label="Progress" className={QUIET}>
-        {items.length === 0 ? "Nothing on the list." : left === 0 ? `All ${items.length} ticked ✓` : `${left} of ${items.length} left`}
-        {runState(list) === "changed" && " · changed on the computer since — Run there (or Edit here) to update"}
-      </p>
-      <ul aria-label="Checklist" className="flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface">
-        {items.map((item, i) => {
-          const done = ticked.has(i);
-          return (
-            <li key={i}>
-              <label className="flex min-h-13 cursor-pointer items-center gap-3 px-3 py-2.5">
-                <input
-                  type="checkbox"
-                  checked={done}
-                  onChange={(e) => onChange({ tick: { runAt: list.runAt!, index: i, checked: e.target.checked } })}
-                  className="size-6 shrink-0 accent-accent"
-                />
-                <span className={`text-base ${done ? "text-muted line-through" : ""}`}>{item}</span>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
-      <button type="button" onClick={() => setEditing(true)} className={`${BUTTON} border border-line bg-surface`}>
-        Edit
-      </button>
-      <Keeping list={list} now={now} onChange={onChange} />
-    </>
-  );
-}
-
-/** Deleted lists: expired or deleted, kept 30 days, each with Restore. */
+/** Deleted lists: expired or deleted, kept 30 days, each with Restore (to-dos and Done with it). */
 function Deleted({ lists, onRestore }: { lists: QuickList[]; onRestore: (id: string) => void }) {
   if (lists.length === 0) return null;
   return (
@@ -364,14 +533,14 @@ function Deleted({ lists, onRestore }: { lists: QuickList[]; onRestore: (id: str
       <summary className="cursor-pointer px-3 py-3 font-medium">Deleted lists ({lists.length})</summary>
       <ul aria-label="Deleted lists" className="flex flex-col divide-y divide-line border-t border-line">
         {lists.map((l) => {
-          const items = itemsOf(l.runText ?? l.text);
+          const { todo } = split(l);
           return (
             <li key={l.id} className="flex items-center gap-3 px-3 py-2.5 opacity-75">
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{titleOf(l)}</span>
                 <span className={`block truncate ${QUIET}`}>
-                  {l.deletedReason === "expired" ? "Expired" : "Deleted"} {dayAndTime(l.deletedAt!)} · {items.length} {items.length === 1 ? "line" : "lines"}
-                  {items.length > 0 && ` · ${items.slice(0, 3).join(", ")}`}
+                  {l.deletedReason === "expired" ? "Expired" : "Deleted"} {dayAndTime(l.deletedAt!)} · {counts(l)}
+                  {todo.length > 0 && ` · ${todo.slice(0, 3).map((i) => i.text).join(", ")}`}
                 </span>
               </span>
               <button type="button" onClick={() => onRestore(l.id)} className="h-10 shrink-0 rounded-lg border border-line bg-surface px-3 text-sm font-medium">
@@ -383,5 +552,148 @@ function Deleted({ lists, onRestore }: { lists: QuickList[]; onRestore: (id: str
       </ul>
       <p className={`px-3 py-2 ${QUIET}`}>Kept here for 30 days, then gone for good.</p>
     </details>
+  );
+}
+
+/** Moves shown sliding into place, where the browser can (and the person hasn't asked for less motion). */
+function sliding(change: () => void) {
+  const start = (document as Document & { startViewTransition?: (fn: () => void) => unknown }).startViewTransition;
+  if (!start || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  start.call(document, () => flushSync(change));
+}
+
+/** `lists` with `id` taken out and put back at `index`. */
+function moved<T extends { id: string }>(lists: T[], id: string, index: number): T[] {
+  const item = lists.find((l) => l.id === id);
+  if (!item) return lists;
+  const rest = lists.filter((l) => l.id !== id);
+  rest.splice(Math.max(0, Math.min(index, rest.length)), 0, item);
+  return rest;
+}
+
+/**
+ * The computer's lists, side by side (§38): drag one by its grip and the others
+ * slide aside to show where it will land; let go to put it there (Esc puts it
+ * back). The grip's arrow keys move it one place at a time.
+ */
+function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: string, index: number) => void; render: (list: QuickList, grip: ReactNode) => ReactNode }) {
+  const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
+  const dragRef = useRef(drag);
+  const grid = useRef<HTMLDivElement>(null);
+  // The grip just moved by keyboard: given the focus back once, after that move is drawn.
+  const refocus = useRef<string | null>(null);
+  const shown = drag ? moved(lists, drag.id, drag.index) : lists;
+
+  /** The drag as it is now — at once (a let-go right after must see it), and on screen sliding when `animate`. */
+  const update = (next: { id: string; index: number } | null, animate = false) => {
+    dragRef.current = next;
+    if (animate) sliding(() => setDrag(next));
+    else setDrag(next);
+  };
+
+  // A grip moved by keyboard keeps the focus, so the next arrow press moves it again.
+  useEffect(() => {
+    if (!refocus.current) return;
+    grid.current?.querySelector<HTMLElement>(`[data-grip="${refocus.current}"]`)?.focus();
+    refocus.current = null;
+  }, [lists]);
+
+  // The latest lists and onMove, for the page-wide drag listeners below.
+  const latest = useRef({ lists, onMove });
+  useEffect(() => {
+    latest.current = { lists, onMove };
+  });
+
+  /*
+   * While dragging, the page listens — not the grip (V37.2). Moving a list moves
+   * its grip on the page, and the browser can then lose the grip's hold on the
+   * pointer: the let-go went unnoticed, the list stayed marked, and the new place
+   * was never saved.
+   */
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    const onPointerMove = (e: globalThis.PointerEvent) => {
+      const now = dragRef.current;
+      if (!now || !grid.current) return;
+      // The list under the pointer (or, between them, the nearest) is where it would land.
+      let best: { id: string; distance: number } | null = null;
+      for (const el of grid.current.querySelectorAll<HTMLElement>("[data-list-id]")) {
+        const r = el.getBoundingClientRect();
+        const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+        const dy = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+        const distance = Math.hypot(dx, dy);
+        if (!best || distance < best.distance) best = { id: el.dataset.listId!, distance };
+      }
+      if (!best || best.id === now.id) return;
+      // From the drag as it is now, not as last drawn (a slide may still be under way).
+      const index = moved(latest.current.lists, now.id, now.index).findIndex((l) => l.id === best.id);
+      if (index >= 0 && index !== now.index) update({ id: now.id, index }, true);
+    };
+    const onUp = () => {
+      const now = dragRef.current;
+      if (!now) return;
+      update(null);
+      latest.current.onMove(now.id, now.index);
+    };
+    const onCancel = () => update(null, true);
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onCancel();
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [dragging]);
+
+  const onPointerDown = (e: PointerEvent<HTMLButtonElement>, id: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    update({ id, index: lists.findIndex((l) => l.id === id) });
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, id: string) => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const index = lists.findIndex((l) => l.id === id) + step;
+    if (index < 0 || index >= lists.length) return;
+    refocus.current = id;
+    sliding(() => onMove(id, index));
+  };
+
+  return (
+    <div ref={grid} className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {shown.map((list) => {
+        const dragging = drag?.id === list.id;
+        return (
+          <section
+            key={list.id}
+            data-list-id={list.id}
+            aria-label={titleOf(list)}
+            style={{ viewTransitionName: `list-${list.id}` }}
+            className={`flex flex-col gap-2 rounded-2xl border bg-surface p-3 ${dragging ? "border-accent shadow-xl ring-2 ring-accent/40" : "border-line"}`}
+          >
+            {render(
+              list,
+              <button
+                type="button"
+                data-grip={list.id}
+                aria-label={`Move ${titleOf(list)}`}
+                title="Drag to move this list (or use the arrow keys)"
+                onPointerDown={(e) => onPointerDown(e, list.id)}
+                onKeyDown={(e) => onKeyDown(e, list.id)}
+                className={`flex h-11 w-7 shrink-0 touch-none items-center justify-center rounded-lg text-muted hover:bg-line/50 hover:text-foreground ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+              >
+                <GripIcon className="size-5" />
+              </button>,
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { kvGet, kvSet } from "@/lib/client/kv";
-import { applyPatch, newList, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
+import { applyPatch, firstPosition, inOrder, newList, positionFor, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
 
 /**
  * Quick lists on the device (docs/spec-corrections.md §37). Every change is
@@ -97,7 +97,7 @@ export function useQuickLists() {
               ? await fetch("/api/lists", {
                   method: "POST",
                   headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ id: op.list.id, title: op.list.title, text: op.list.text }),
+                  body: JSON.stringify({ id: op.list.id, title: op.list.title, position: op.list.position }),
                 })
               : await fetch(`/api/lists/${op.id}`, {
                   method: "PATCH",
@@ -156,7 +156,8 @@ export function useQuickLists() {
     void (async () => {
       const [cached, waiting] = await Promise.all([kvGet<QuickList[]>(CACHE).catch(() => undefined), kvGet<Op[]>(OUTBOX).catch(() => undefined)]);
       if (!alive) return;
-      if (cached) setServer((s) => s ?? cached);
+      // Lists kept on this device by a version before to-dos (V37) have no `items`.
+      if (cached) setServer((s) => s ?? cached.map((l) => ({ ...l, items: l.items ?? [] })));
       if (waiting?.length) {
         keep([...waiting, ...outbox.current]);
         void flush();
@@ -184,20 +185,31 @@ export function useQuickLists() {
   }, []);
 
   const all = useMemo(() => (server ? overlay(server, ops) : null), [server, ops]);
+  const lists = inOrder((all ?? []).filter((l) => !l.deletedAt));
 
   return {
     loaded: all !== null,
-    lists: (all ?? []).filter((l) => !l.deletedAt).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
+    /** In their order (V36): left to right on the computer, top to bottom on the phone. */
+    lists,
     deleted: (all ?? []).filter((l) => l.deletedAt).sort((a, b) => (a.deletedAt! < b.deletedAt! ? 1 : -1)),
     waiting: ops.length,
     /** Lists with changes not yet on the server. */
     pending: new Set(ops.map((op) => (op.kind === "create" ? op.list.id : op.id))),
     offline,
     problem,
+    /** A new list, first in the order. */
     create: (title = ""): string => {
       const id = crypto.randomUUID();
-      send({ kind: "create", list: newList(id, new Date().toISOString(), title) });
+      send({ kind: "create", list: newList(id, new Date().toISOString(), title, firstPosition(lists)) });
       return id;
+    },
+    /** Back from Deleted lists, first in the order. */
+    restore: (id: string) => send({ kind: "patch", id, patch: { restore: true, position: firstPosition(lists) } }),
+    /** Moves a list to `index` in the order (V36). */
+    move: (id: string, index: number) => {
+      const from = lists.findIndex((l) => l.id === id);
+      if (from < 0 || from === index) return;
+      send({ kind: "patch", id, patch: { position: positionFor(lists, id, index) } });
     },
     change: (id: string, patch: ListPatch) => send({ kind: "patch", id, patch }),
   };

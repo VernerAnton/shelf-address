@@ -479,9 +479,11 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
   const [refocus, setRefocus] = useState<string | null>(null);
   const shown = drag ? moved(lists, drag.id, drag.index) : lists;
 
-  const update = (next: { id: string; index: number } | null) => {
+  /** The drag as it is now — at once (a let-go right after must see it), and on screen sliding when `animate`. */
+  const update = (next: { id: string; index: number } | null, animate = false) => {
     dragRef.current = next;
-    setDrag(next);
+    if (animate) sliding(() => setDrag(next));
+    else setDrag(next);
   };
 
   // A grip moved by keyboard keeps the focus, so the next arrow press moves it again.
@@ -492,7 +494,7 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
 
   useEffect(() => {
     if (!drag) return;
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && sliding(() => update(null));
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && update(null, true);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [drag]);
@@ -516,8 +518,9 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
       if (!best || distance < best.distance) best = { id: el.dataset.listId!, distance };
     }
     if (!best || best.id === now.id) return;
-    const index = shown.findIndex((l) => l.id === best.id);
-    if (index >= 0 && index !== now.index) sliding(() => update({ id: now.id, index }));
+    // From the drag as it is now, not as last drawn (a slide may still be under way).
+    const index = moved(lists, now.id, now.index).findIndex((l) => l.id === best.id);
+    if (index >= 0 && index !== now.index) update({ id: now.id, index }, true);
   };
   const onPointerUp = () => {
     const now = dragRef.current;

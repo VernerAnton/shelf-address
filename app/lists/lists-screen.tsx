@@ -237,13 +237,16 @@ function ListEditor({
         onChange={(e) => onChange({ text: e.target.value })}
         className={`w-full resize-y rounded-xl border border-line bg-background p-3 text-base leading-relaxed outline-none focus:border-accent ${tall ? "h-[max(16rem,calc(100dvh-27rem))]" : "h-[45dvh]"}`}
       />
-      <p aria-label="On the phone" className={QUIET}>
-        {state === "not-run"
-          ? "Not run yet — the phone shows it as text."
-          : state === "on-phone"
-            ? `On the phone as checkboxes ✓${runItems ? ` · ${ticked} of ${runItems} ticked` : ""}`
-            : `Changed since Run — press Run again to update the phone.${runItems ? ` ${ticked} of ${runItems} ticked.` : ""}`}
-      </p>
+      <div className={`flex flex-wrap justify-between gap-x-3 ${QUIET}`}>
+        <p aria-label="On the phone">
+          {state === "not-run"
+            ? "Not run yet — the phone shows it as text."
+            : state === "on-phone"
+              ? `On the phone as checkboxes ✓${runItems ? ` · ${ticked} of ${runItems} ticked` : ""}`
+              : `Changed since Run — press Run again to update the phone.${runItems ? ` ${ticked} of ${runItems} ticked.` : ""}`}
+        </p>
+        <TimeLeft list={list} now={now} />
+      </div>
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -263,15 +266,17 @@ function ListEditor({
   );
 }
 
-/** "Deleted in 11 h", Keep until a day, Don't expire, and Delete (a bin, V35.2). */
+/** "Deleted in 11 h" / "Doesn't expire": beside the list's status line (V35.2, to keep the row below on one line). */
+function TimeLeft({ list, now }: { list: QuickList; now: number }) {
+  return <span aria-label="Kept for">{timeLeft(list, now)}</span>;
+}
+
+/** Keep until a day, Don't expire, and Delete (a bin, V35.2) — on one row. */
 function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChange: (patch: ListPatch) => void }) {
   const today = new Date(now);
   const max = new Date(now + (KEEP_UNTIL_MAX_DAYS - 1) * 24 * 3600 * 1000);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-      <span aria-label="Kept for" className="text-muted">
-        {timeLeft(list, now)}
-      </span>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-sm">
       <label className="flex items-center gap-1.5 text-muted">
         Keep until
         <input
@@ -338,10 +343,13 @@ function PhoneList({ list, now, pending, onChange, autoFocus }: { list: QuickLis
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">{titleOf(list)}</h1>
-      <p aria-label="Progress" className={QUIET}>
-        {items.length === 0 ? "Nothing on the list." : left === 0 ? `All ${items.length} ticked ✓` : `${left} of ${items.length} left`}
-        {runState(list) === "changed" && " · changed on the computer since — Run there (or Edit here) to update"}
-      </p>
+      <div className={`flex flex-wrap justify-between gap-x-3 ${QUIET}`}>
+        <p aria-label="Progress">
+          {items.length === 0 ? "Nothing on the list." : left === 0 ? `All ${items.length} ticked ✓` : `${left} of ${items.length} left`}
+          {runState(list) === "changed" && " · changed on the computer since — Run there (or Edit here) to update"}
+        </p>
+        <TimeLeft list={list} now={now} />
+      </div>
       <ul aria-label="Checklist" className="flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface">
         {items.map((item, i) => {
           const done = ticked.has(i);

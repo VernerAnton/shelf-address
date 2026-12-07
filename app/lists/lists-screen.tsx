@@ -476,7 +476,8 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
   const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
   const dragRef = useRef(drag);
   const grid = useRef<HTMLDivElement>(null);
-  const [refocus, setRefocus] = useState<string | null>(null);
+  // The grip just moved by keyboard: given the focus back once, after that move is drawn.
+  const refocus = useRef<string | null>(null);
   const shown = drag ? moved(lists, drag.id, drag.index) : lists;
 
   /** The drag as it is now — at once (a let-go right after must see it), and on screen sliding when `animate`. */
@@ -488,9 +489,10 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
 
   // A grip moved by keyboard keeps the focus, so the next arrow press moves it again.
   useEffect(() => {
-    if (!refocus) return;
-    grid.current?.querySelector<HTMLElement>(`[data-grip="${refocus}"]`)?.focus();
-  }, [refocus, lists]);
+    if (!refocus.current) return;
+    grid.current?.querySelector<HTMLElement>(`[data-grip="${refocus.current}"]`)?.focus();
+    refocus.current = null;
+  }, [lists]);
 
   useEffect(() => {
     if (!drag) return;
@@ -534,7 +536,7 @@ function Board({ lists, onMove, render }: { lists: QuickList[]; onMove: (id: str
     e.preventDefault();
     const index = lists.findIndex((l) => l.id === id) + step;
     if (index < 0 || index >= lists.length) return;
-    setRefocus(id);
+    refocus.current = id;
     sliding(() => onMove(id, index));
   };
 

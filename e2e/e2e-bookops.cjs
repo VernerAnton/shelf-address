@@ -76,7 +76,10 @@ const t = suite();
     await page.waitForURL(/\/extract\/bookops$/, { timeout: 20000 }).catch(() => {});
   }
   // The suite's first page on a just-started test server, often beside two others starting up: given time.
-  check("phone: BookOps opens from the row, marked", await visible(page.getByRole("heading", { name: "BookOps" }), 45000) && (await current(sub)) === "BookOps" && (await current(main)) === "Extract");
+  const opened = await visible(page.getByRole("heading", { name: "BookOps" }), 45000);
+  // What it saw, should this fail (it has, now and then, on a busy test machine).
+  const saw = async () => JSON.stringify({ url: page.url(), heading: opened, sub: await current(sub).catch((e) => String(e).slice(0, 80)), main: await current(main).catch(() => "?") });
+  check("phone: BookOps opens from the row, marked", opened && (await current(sub)) === "BookOps" && (await current(main)) === "Extract", await saw());
   await page.goto("/extract/saved");
   check("Saved texts counts as Text Extract", (await current(sub)) === "Text Extract");
 

@@ -63,7 +63,7 @@ const t = suite();
   await page.waitForURL(/\?list=/);
   check("phone, not run: the same text box as the computer", (await page.getByLabel("List", { exact: true }).inputValue()).includes("Seitsemän veljestä"));
   check("phone, not run: Run there too", await visible(page.getByRole("button", { name: "Run" })));
-  check("phone: no checkboxes before Run", (await page.getByRole("checkbox").count()) === 0);
+  check("phone: no checkboxes before Run", (await page.getByRole("list", { name: "Checklist" }).count()) === 0);
 
   // --- Run on the computer: checkboxes on the phone.
   await x.getByRole("button", { name: "Run" }).click();
@@ -72,7 +72,7 @@ const t = suite();
   check("…then goes back to Run", await visible(x.getByRole("button", { name: "Run", exact: true }), 10000));
   check("computer after Run: on the phone", await visible(x.getByText(/On the phone as checkboxes ✓ · 0 of 3 ticked/)));
   check("computer after Run: still the text box", (await x.getByLabel("List", { exact: true }).inputValue()).startsWith("- Tuntematon sotilas"));
-  check("phone turns to checkboxes by itself", await visible(page.getByRole("checkbox"), 15000));
+  check("phone turns to checkboxes by itself", await visible(page.getByRole("list", { name: "Checklist" }).getByRole("checkbox"), 15000));
   const boxes = page.getByRole("list", { name: "Checklist" }).getByRole("listitem");
   check("one checkbox per line, bullets and numbers off", JSON.stringify(await boxes.allInnerTexts()) === JSON.stringify(["Tuntematon sotilas", "Seitsemän veljestä", "Kalevala"]), JSON.stringify(await boxes.allInnerTexts()));
   check("phone: title and 3 of 3 left", await visible(page.getByRole("heading", { name: "X list" })) && /3 of 3 left/.test(await page.getByLabel("Progress").innerText()));

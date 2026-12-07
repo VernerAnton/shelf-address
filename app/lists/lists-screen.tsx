@@ -14,7 +14,7 @@ import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type
  * Each list is a to-do list (V37, §39), the same on the computer and the
  * phone: "Add a to-do" adds one thing (pasted line breaks become spaces); a
  * tick crosses it out and fills it red, left to right, for 3 seconds — untick
- * meanwhile and it stays — then it goes to the list's own Done (kept 30 days;
+ * meanwhile and it stays — then it goes to the list's own Done (kept 3 days;
  * untick there to bring it back). A to-do is edited from ⋯ on the computer, by
  * a long press on the phone.
  *
@@ -331,7 +331,7 @@ function ListBody({
               <TodoRow key={item.id} item={item} wide={wide} ticking={false} onTick={(on) => !on && onChange({ done: { id: item.id, done: false } })} onChange={onChange} />
             ))}
           </ul>
-          <p className={`px-3 py-2 ${QUIET}`}>Kept 30 days. Untick one to put it back on the list.</p>
+          <p className={`px-3 py-2 ${QUIET}`}>Kept 3 days. Untick one to put it back on the list.</p>
         </details>
       )}
 

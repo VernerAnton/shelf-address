@@ -20,7 +20,7 @@ import {
  * Quick lists on the server (docs/spec-corrections.md §37–§39); the rules are
  * in lib/quick-lists-model.ts. Each request first moves lists whose time is up
  * to Deleted lists, removes those deleted over 30 days ago (their to-dos with
- * them) and Done to-dos older than 30 days, and turns any list from before
+ * them) and Done to-dos older than 3 days, and turns any list from before
  * V37 into to-dos.
  */
 
@@ -95,7 +95,7 @@ async function convertOldLists(now: Date) {
   }
 }
 
-/** Time's up: to Deleted lists (dated when it ran out); deleted 30 days ago: gone, to-dos too; done 30 days ago: gone. */
+/** Time's up: to Deleted lists (dated when it ran out); deleted 30 days ago: gone, to-dos too; done 3 days ago: gone. */
 async function sweep(now: Date) {
   const db = await getDb();
   await convertOldLists(now);

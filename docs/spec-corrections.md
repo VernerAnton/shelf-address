@@ -1061,7 +1061,7 @@ the computer and the phone. Run and the big text box are gone.
   seconds; untick meanwhile and it stays. Then it goes to the list's own
   **Done** (folded, "Done (4)"), newest first. Untick in Done to put it back
   at the end of the list. Ticks still finishing are sent at once if the app
-  is left. Done to-dos are kept 30 days — or until their list is gone (a
+  is left. Done to-dos are kept 3 days (30 until V37.3 — the owner found that far too long) — or until their list is gone (a
   deleted list takes its to-dos, Done too, when it leaves Deleted lists).
 - **Editing:** ⋯ on the computer, a long press (half a second) on the
   phone: change the text (Enter saves, Esc cancels) or delete it (the bin).

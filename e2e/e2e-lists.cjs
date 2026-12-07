@@ -5,7 +5,7 @@
 // to-do goes to the list's Done (untick in time and it stays); ⋯ on the
 // computer, a long press on the phone, to edit or delete; offline ticks; lists
 // from before to-dos converted; 12 hours, Keep until, Don't expire, Deleted
-// lists, Done kept 30 days; the lists' order, set on the computer and shared (§38).
+// lists, Done kept 3 days; the lists' order, set on the computer and shared (§38).
 const { suite, browser, phone, visible, gone, sleep, sql, BASE_URL } = require("./lib.cjs");
 
 const t = suite();
@@ -197,12 +197,16 @@ const t = suite();
   await y.getByRole("button", { name: "Delete list" }).click();
   check("Delete: off the page, into Deleted lists", await gone(y) && await until(() => lists().find((r) => r.title === "Y list").deleted_reason === "deleted"));
 
-  // --- 30 days: Done to-dos go; lists deleted 30 days ago go, to-dos with them.
-  sql(`UPDATE quick_list_items SET done_at = '${new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString()}' WHERE done_at IS NOT NULL`);
-  sql(`UPDATE quick_lists SET deleted_at = '${new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString()}' WHERE deleted_at IS NOT NULL`);
+  // --- Done to-dos are kept 3 days (V37.3; 30 before); lists deleted 30 days ago go, to-dos with them.
+  const daysAgo = (n) => new Date(Date.now() - n * 24 * 3600 * 1000).toISOString();
+  sql(`UPDATE quick_list_items SET done_at = '${daysAgo(2.5)}' WHERE done_at IS NOT NULL`);
+  await pc.reload();
+  check("Done: still there after two and a half days", await visible(x.getByText("Done (1)")) && items("X list").length === 2);
+  sql(`UPDATE quick_list_items SET done_at = '${daysAgo(3.1)}' WHERE done_at IS NOT NULL`);
+  sql(`UPDATE quick_lists SET deleted_at = '${daysAgo(31)}' WHERE deleted_at IS NOT NULL`);
   await pc.reload();
   await visible(x);
-  check("Done kept 30 days, then gone", await until(() => items("X list").length === 1) && (await x.getByText(/^Done \(/).count()) === 0);
+  check("Done: gone after 3 days", await until(() => items("X list").length === 1) && (await x.getByText(/^Done \(/).count()) === 0);
   check("deleted 30 days ago: gone for good, its to-dos too", await until(() => lists().length === 1 && sql("SELECT COUNT(*) AS n FROM quick_list_items")[0].n === 1));
 
   // --- A new list on the phone.

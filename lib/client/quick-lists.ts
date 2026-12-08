@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { kvGet, kvSet } from "@/lib/client/kv";
-import { applyPatch, firstPosition, inOrder, newList, positionFor, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
+import { applyPatch, inOrder, lastPosition, newList, positionFor, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
 
 /**
  * Quick lists on the device (docs/spec-corrections.md §37). Every change is
@@ -197,14 +197,14 @@ export function useQuickLists() {
     pending: new Set(ops.map((op) => (op.kind === "create" ? op.list.id : op.id))),
     offline,
     problem,
-    /** A new list, first in the order. */
+    /** A new list, last in the order (V37.5). */
     create: (title = ""): string => {
       const id = crypto.randomUUID();
-      send({ kind: "create", list: newList(id, new Date().toISOString(), title, firstPosition(lists)) });
+      send({ kind: "create", list: newList(id, new Date().toISOString(), title, lastPosition(lists)) });
       return id;
     },
-    /** Back from Deleted lists, first in the order. */
-    restore: (id: string) => send({ kind: "patch", id, patch: { restore: true, position: firstPosition(lists) } }),
+    /** Back from Deleted lists, last in the order (V37.5). */
+    restore: (id: string) => send({ kind: "patch", id, patch: { restore: true, position: lastPosition(lists) } }),
     /** Moves a list to `index` in the order (V36). */
     move: (id: string, index: number) => {
       const from = lists.findIndex((l) => l.id === id);

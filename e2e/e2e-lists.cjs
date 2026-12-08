@@ -5,7 +5,8 @@
 // to-do goes to the list's Done (untick in time and it stays); ⋯ on the
 // computer, a long press on the phone, to edit or delete; offline ticks; lists
 // from before to-dos converted; 12 hours, Keep until, Don't expire, Deleted
-// lists, Done kept 30 days; the lists' order, set on the computer and shared (§38).
+// lists, Done kept 3 days; the lists' order, shared — grip on the computer, Reorder on the
+// phone — new and restored lists last (§38).
 const { suite, browser, phone, visible, gone, sleep, sql, BASE_URL } = require("./lib.cjs");
 
 const t = suite();
@@ -187,6 +188,7 @@ const t = suite();
   check("Deleted lists: says expired, with its to-dos", /Expired .* · 1 to do · Kotiliesi 1956/.test(await deleted.innerText()), await deleted.innerText());
   await deleted.getByRole("listitem").filter({ hasText: "Y list" }).getByRole("button", { name: "Restore" }).click();
   check("Restore: back, to-dos and all", await visible(y.getByRole("checkbox", { name: "Kotiliesi 1956" })));
+  check("Restore: it goes last (V37.5)", await until(() => pc.locator("section[data-list-id]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")).join(" | ") === "X list | Y list"), 5000));
   await y.getByRole("checkbox", { name: "Don't expire" }).check();
   check("Don't expire: says so", await visible(y.getByText("Doesn't expire")));
   sql(`UPDATE quick_lists SET updated_at = '${new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString()}' WHERE title = 'Y list'`);
@@ -197,12 +199,16 @@ const t = suite();
   await y.getByRole("button", { name: "Delete list" }).click();
   check("Delete: off the page, into Deleted lists", await gone(y) && await until(() => lists().find((r) => r.title === "Y list").deleted_reason === "deleted"));
 
-  // --- 30 days: Done to-dos go; lists deleted 30 days ago go, to-dos with them.
-  sql(`UPDATE quick_list_items SET done_at = '${new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString()}' WHERE done_at IS NOT NULL`);
-  sql(`UPDATE quick_lists SET deleted_at = '${new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString()}' WHERE deleted_at IS NOT NULL`);
+  // --- Done to-dos are kept 3 days (V37.3; 30 before); lists deleted 30 days ago go, to-dos with them.
+  const daysAgo = (n) => new Date(Date.now() - n * 24 * 3600 * 1000).toISOString();
+  sql(`UPDATE quick_list_items SET done_at = '${daysAgo(2.5)}' WHERE done_at IS NOT NULL`);
+  await pc.reload();
+  check("Done: still there after two and a half days", await visible(x.getByText("Done (1)")) && items("X list").length === 2);
+  sql(`UPDATE quick_list_items SET done_at = '${daysAgo(3.1)}' WHERE done_at IS NOT NULL`);
+  sql(`UPDATE quick_lists SET deleted_at = '${daysAgo(31)}' WHERE deleted_at IS NOT NULL`);
   await pc.reload();
   await visible(x);
-  check("Done kept 30 days, then gone", await until(() => items("X list").length === 1) && (await x.getByText(/^Done \(/).count()) === 0);
+  check("Done: gone after 3 days", await until(() => items("X list").length === 1) && (await x.getByText(/^Done \(/).count()) === 0);
   check("deleted 30 days ago: gone for good, its to-dos too", await until(() => lists().length === 1 && sql("SELECT COUNT(*) AS n FROM quick_list_items")[0].n === 1));
 
   // --- A new list on the phone.
@@ -214,45 +220,54 @@ const t = suite();
   check("phone: added", await visible(page.getByRole("checkbox", { name: "Yksi" })));
   check("computer gets the phone's list", await visible(pc.getByRole("region", { name: "Phone list" }), 15000));
 
-  // --- Order (V36): the same on both; dragged by the grip on the computer, Reorder on the phone.
+  // --- Order (V36): the same on both; dragged by the grip on the computer, Reorder on the phone
+  // (back in V37.5); new lists go last (V37.5).
   const regionsInOrder = () => pc.locator("section[data-list-id]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")).join(" | "));
   const cardsInOrder = () => cards.getByRole("listitem").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim()).join(" | "));
   await page.getByRole("button", { name: "All lists" }).click();
-  check("newest first: the phone's list left", (await regionsInOrder()) === "Phone list | X list", await regionsInOrder());
+  check("a new list goes last: the phone's list right", (await regionsInOrder()) === "X list | Phone list", await regionsInOrder());
   const grip = (name) => pc.getByRole("button", { name: `Move ${name}`, exact: true });
   const centre = async (loc) => { const r = await loc.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
-  await pc.mouse.move(...(await centre(grip("X list"))));
-  await pc.mouse.down();
-  await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "Phone list" }))), { steps: 12 });
-  check("dragging: the others make room at once", await until(async () => (await regionsInOrder()) === "X list | Phone list", 3000));
-  // Let go over the other list, away from the grip (V37.2: this let-go went unnoticed in Chrome —
-  // the list stayed marked, and the new place was never saved).
-  check("while dragging: the list is marked", await pc.getByRole("region", { name: "X list" }).evaluate((e) => e.className.includes("ring-2")));
-  await pc.mouse.up();
-  check("let go: no longer marked", await until(() => pc.getByRole("region", { name: "X list" }).evaluate((e) => !e.className.includes("ring-2")), 3000));
-  check("let go: saved", await until(() => sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position").map((r) => r.title).join(",") === "X list,Phone list"));
-  await pc.reload();
-  check("…and still in that order after a reload", await until(async () => (await regionsInOrder()) === "X list | Phone list", 10000), await regionsInOrder());
-  check("phone: the same order", await until(async () => (await cardsInOrder()) === "X list | Phone list", 15000), await cardsInOrder());
   await pc.mouse.move(...(await centre(grip("Phone list"))));
   await pc.mouse.down();
   await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "X list" }))), { steps: 12 });
-  await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000);
+  check("dragging: the others make room at once", await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000));
+  // Let go over the other list, away from the grip (V37.2: this let-go went unnoticed in Chrome —
+  // the list stayed marked, and the new place was never saved).
+  check("while dragging: the list is marked", await pc.getByRole("region", { name: "Phone list" }).evaluate((e) => e.className.includes("ring-2")));
+  await pc.mouse.up();
+  check("let go: no longer marked", await until(() => pc.getByRole("region", { name: "Phone list" }).evaluate((e) => !e.className.includes("ring-2")), 3000));
+  check("let go: saved", await until(() => sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position").map((r) => r.title).join(",") === "Phone list,X list"));
+  await pc.reload();
+  check("…and still in that order after a reload", await until(async () => (await regionsInOrder()) === "Phone list | X list", 10000), await regionsInOrder());
+  check("phone: the same order", await until(async () => (await cardsInOrder()) === "Phone list | X list", 15000), await cardsInOrder());
+  await pc.mouse.move(...(await centre(grip("X list"))));
+  await pc.mouse.down();
+  await pc.mouse.move(...(await centre(pc.getByRole("region", { name: "Phone list" }))), { steps: 12 });
+  await until(async () => (await regionsInOrder()) === "X list | Phone list", 3000);
   await pc.keyboard.press("Escape");
   await pc.mouse.up();
   await sleep(500);
-  check("Esc while dragging: nothing moves", (await regionsInOrder()) === "X list | Phone list", await regionsInOrder());
-  await grip("Phone list").focus();
+  check("Esc while dragging: nothing moves", (await regionsInOrder()) === "Phone list | X list", await regionsInOrder());
+  await grip("X list").focus();
   await pc.keyboard.press("ArrowLeft");
-  check("arrow key on the grip: moved one place", await until(async () => (await regionsInOrder()) === "Phone list | X list", 3000));
-  check("…the grip keeps the focus", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Move Phone list"), 3000));
-  check("phone follows", await until(async () => (await cardsInOrder()) === "Phone list | X list", 15000));
-  // The order is set on the computer (V37): the phone has no Reorder.
-  check("phone: no Reorder", (await page.getByRole("button", { name: "Reorder" }).count()) === 0);
+  check("arrow key on the grip: moved one place", await until(async () => (await regionsInOrder()) === "X list | Phone list", 3000));
+  check("…the grip keeps the focus", await until(() => pc.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Move X list"), 3000));
+  check("phone follows", await until(async () => (await cardsInOrder()) === "X list | Phone list", 15000));
+  // Phone: Reorder, ↑ ↓, Done — and the computer follows.
+  await page.getByRole("button", { name: "Reorder" }).click();
+  check("Reorder: arrows on each list, New list out of the way", await visible(page.getByRole("button", { name: "Move X list down" })) && (await page.getByRole("button", { name: "+ New list" }).count()) === 0);
+  check("…the first can't go up, the last can't go down", await page.getByRole("button", { name: "Move X list up" }).isDisabled() && await page.getByRole("button", { name: "Move Phone list down" }).isDisabled());
+  await page.getByRole("button", { name: "Move Phone list up" }).click();
+  check("↑ moves it up", await until(async () => (await cardsInOrder()) === "Phone list | X list", 3000));
+  check("…saved", await until(() => sql("SELECT title FROM quick_lists WHERE deleted_at IS NULL ORDER BY position").map((r) => r.title).join(",") === "Phone list,X list"));
+  await page.getByRole("button", { name: "Done" }).click();
+  check("Done: back to the lists", await visible(page.getByRole("button", { name: "+ New list" })));
+  check("the computer follows the phone", await until(async () => (await regionsInOrder()) === "Phone list | X list", 15000), await regionsInOrder());
   await pc.getByRole("button", { name: "+ New list" }).click();
   await sleep(300);
   await pc.keyboard.type("Z list");
-  check("a new list goes first", await until(async () => (await regionsInOrder()) === "Z list | Phone list | X list", 5000), await regionsInOrder());
+  check("a new list goes last", await until(async () => (await regionsInOrder()) === "Phone list | X list | Z list", 5000), await regionsInOrder());
 
   await b.close();
   t.done();

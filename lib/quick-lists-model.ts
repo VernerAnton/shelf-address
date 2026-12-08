@@ -2,7 +2,7 @@
  * Quick lists (docs/spec-corrections.md §37–§39): lists for trips to the
  * warehouses. Since V37 (§39) each list is a to-do list — the same on the
  * computer and the phone: things added one at a time, ticked off into the
- * list's own Done section (kept 30 days, or until the list goes).
+ * list's own Done section (kept 3 days since V37.3, or until the list goes).
  *
  * The rules live here, shared by the server (lib/quick-lists.ts) and the
  * devices, which apply their own changes at once — even without signal — and
@@ -47,7 +47,7 @@ export type ListPatch = {
   keepForever?: boolean;
   delete?: boolean;
   restore?: boolean;
-  /** Moved (or, with restore, put back first): its new place, from `positionFor` / `firstPosition`. */
+  /** Moved (or, with restore, put back last): its new place, from `positionFor` / `lastPosition`. */
   position?: number;
   /** A new to-do, at the end of the list (the device makes the id, so a resend adds it once). */
   add?: { id: string; text: string };
@@ -64,7 +64,7 @@ export const DELETED_KEEP_DAYS = 30;
 export const TITLE_MAX = 120;
 export const ITEM_MAX = 1000;
 /** Done to-dos are kept this long (or until their list is gone). */
-export const DONE_KEEP_DAYS = 30;
+export const DONE_KEEP_DAYS = 3;
 /** How far ahead "Keep until" may go. */
 export const KEEP_UNTIL_MAX_DAYS = 60;
 /**
@@ -226,9 +226,14 @@ export function inOrder<T extends Pick<QuickList, "position" | "createdAt">>(lis
   return [...lists].sort((a, b) => a.position - b.position || (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
 }
 
-/** A place before every list: where a new (or restored) list goes. */
+/** A place before every list. (New and restored lists went here until V37.5.) */
 export function firstPosition(lists: Pick<QuickList, "position">[]): number {
   return lists.length ? Math.min(...lists.map((l) => l.position)) - 1 : 0;
+}
+
+/** A place after every list: where a new (or restored) list goes (V37.5). */
+export function lastPosition(lists: Pick<QuickList, "position">[]): number {
+  return lists.length ? Math.max(...lists.map((l) => l.position)) + 1 : 0;
 }
 
 /**

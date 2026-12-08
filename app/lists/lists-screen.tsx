@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { useQuickLists } from "@/lib/client/quick-lists";
-import { GripIcon, TrashIcon } from "@/components/icons";
+import { ArrowDownIcon, ArrowUpIcon, GripIcon, TrashIcon } from "@/components/icons";
 import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
 
 /**
@@ -14,7 +14,7 @@ import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type
  * Each list is a to-do list (V37, §39), the same on the computer and the
  * phone: "Add a to-do" adds one thing (pasted line breaks become spaces); a
  * tick crosses it out and fills it red, left to right, for 3 seconds — untick
- * meanwhile and it stays — then it goes to the list's own Done (kept 30 days;
+ * meanwhile and it stays — then it goes to the list's own Done (kept 3 days;
  * untick there to bring it back). A to-do is edited from ⋯ on the computer, by
  * a long press on the phone.
  *
@@ -25,9 +25,9 @@ import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type
  * 30 days, with Restore.
  *
  * Order (§38): the same everywhere — left to right on the computer, top to
- * bottom on the phone. It's set on the computer: drag a list by its grip (or
- * move it with the arrow keys on the grip). The phone's Reorder went in V37 —
- * the computer is where the lists are arranged.
+ * bottom on the phone. The computer drags a list by its grip (or moves it with
+ * the arrow keys on the grip); the phone has Reorder, with ↑ ↓ on each list
+ * (taken out in V37, back in V37.5). New and restored lists go last.
  */
 
 const WIDE = "(min-width: 768px)";
@@ -138,6 +138,7 @@ export function ListsScreen() {
   const params = useSearchParams();
   const openId = params.get("list");
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
   const openedHere = useRef(false);
   const finishing = useFinishing(store.change);
 
@@ -217,9 +218,18 @@ export function ListsScreen() {
       {titleList}
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Lists</h1>
-        <button type="button" onClick={add} className={`${BUTTON} bg-accent text-accent-contrast`}>
-          + New list
-        </button>
+        <div className="flex gap-2">
+          {!wide && (store.lists.length > 1 || reordering) && (
+            <button type="button" onClick={() => setReordering((r) => !r)} aria-pressed={reordering} className={`${BUTTON} border border-line ${reordering ? "bg-accent/10 text-accent" : "bg-surface"}`}>
+              {reordering ? "Done" : "Reorder"}
+            </button>
+          )}
+          {!reordering && (
+            <button type="button" onClick={add} className={`${BUTTON} bg-accent text-accent-contrast`}>
+              + New list
+            </button>
+          )}
+        </div>
       </div>
       {status}
 
@@ -230,6 +240,30 @@ export function ListsScreen() {
         </div>
       ) : wide ? (
         <Board lists={store.lists} onMove={store.move} render={body} />
+      ) : reordering ? (
+        <ul aria-label="Lists" className="flex flex-col gap-2">
+          {store.lists.map((list, i) => (
+            <li key={list.id} style={{ viewTransitionName: `list-${list.id}` }} className="flex items-center gap-2 rounded-xl border border-line bg-surface py-2 pr-2 pl-3">
+              <span className="min-w-0 flex-1 truncate font-medium">{titleOf(list)}</span>
+              {(["up", "down"] as const).map((way) => {
+                const Icon = way === "up" ? ArrowUpIcon : ArrowDownIcon;
+                const to = way === "up" ? i - 1 : i + 1;
+                return (
+                  <button
+                    key={way}
+                    type="button"
+                    disabled={to < 0 || to >= store.lists.length}
+                    onClick={() => sliding(() => store.move(list.id, to))}
+                    aria-label={`Move ${titleOf(list)} ${way}`}
+                    className="flex size-11 items-center justify-center rounded-lg border border-line disabled:opacity-25"
+                  >
+                    <Icon className="size-5" />
+                  </button>
+                );
+              })}
+            </li>
+          ))}
+        </ul>
       ) : (
         <ul aria-label="Lists" className="flex flex-col gap-2">
           {store.lists.map((list) => (
@@ -331,7 +365,7 @@ function ListBody({
               <TodoRow key={item.id} item={item} wide={wide} ticking={false} onTick={(on) => !on && onChange({ done: { id: item.id, done: false } })} onChange={onChange} />
             ))}
           </ul>
-          <p className={`px-3 py-2 ${QUIET}`}>Kept 30 days. Untick one to put it back on the list.</p>
+          <p className={`px-3 py-2 ${QUIET}`}>Kept 3 days. Untick one to put it back on the list.</p>
         </details>
       )}
 

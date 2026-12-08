@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPatch, carryTicks, expiresAt, firstPosition, inOrder, itemsOf, keptForever, newList, oneLine, positionFor, split } from "./quick-lists-model";
+import { applyPatch, carryTicks, expiresAt, firstPosition, inOrder, lastPosition, itemsOf, keptForever, newList, oneLine, positionFor, split } from "./quick-lists-model";
 
 const T0 = "2026-12-05T10:00:00.000Z";
 const T1 = "2026-12-05T11:00:00.000Z";
@@ -111,9 +111,10 @@ describe("order (V36)", () => {
     expect(ids(inOrder([l("a", 2), l("b", 1), l("c", 1, T1)]))).toBe("cba");
   });
 
-  it("a new list goes before all of them", () => {
+  it("a new list goes after all of them (V37.5; before them until then)", () => {
+    expect(lastPosition([l("a", 2), l("b", -3)])).toBe(3);
+    expect(lastPosition([])).toBe(0);
     expect(firstPosition([l("a", 2), l("b", -3)])).toBe(-4);
-    expect(firstPosition([])).toBe(0);
   });
 
   it("moving puts the list where asked, changing only its own position", () => {

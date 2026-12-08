@@ -5,7 +5,7 @@ import {
   DELETED_KEEP_DAYS,
   DONE_KEEP_DAYS,
   expiresAt,
-  firstPosition,
+  lastPosition,
   inOrder,
   itemsOf,
   ListError,
@@ -20,7 +20,7 @@ import {
  * Quick lists on the server (docs/spec-corrections.md §37–§39); the rules are
  * in lib/quick-lists-model.ts. Each request first moves lists whose time is up
  * to Deleted lists, removes those deleted over 30 days ago (their to-dos with
- * them) and Done to-dos older than 30 days, and turns any list from before
+ * them) and Done to-dos older than 3 days, and turns any list from before
  * V37 into to-dos.
  */
 
@@ -95,7 +95,7 @@ async function convertOldLists(now: Date) {
   }
 }
 
-/** Time's up: to Deleted lists (dated when it ran out); deleted 30 days ago: gone, to-dos too; done 30 days ago: gone. */
+/** Time's up: to Deleted lists (dated when it ran out); deleted 30 days ago: gone, to-dos too; done 3 days ago: gone. */
 async function sweep(now: Date) {
   const db = await getDb();
   await convertOldLists(now);
@@ -144,8 +144,8 @@ async function getList(id: string): Promise<QuickList | null> {
 
 /**
  * A new list. The id is made on the device, so sending it twice (no signal,
- * retried) makes one list. It goes first (V36): at the place the device gave
- * it — what it showed — or else before every list.
+ * retried) makes one list. It goes last (V37.5; first before): at the place the
+ * device gave it — what it showed — or else after every list.
  */
 export async function createList(id: unknown, title: unknown, position?: unknown): Promise<QuickList> {
   if (typeof id !== "string" || !ID.test(id)) throw new ListError("Missing list id.");
@@ -153,7 +153,7 @@ export async function createList(id: unknown, title: unknown, position?: unknown
   let at = typeof position === "number" && Number.isFinite(position) ? position : null;
   if (at === null) {
     const { results } = await db.prepare("SELECT position FROM quick_lists WHERE deleted_at IS NULL").all<{ position: number }>();
-    at = firstPosition(results);
+    at = lastPosition(results);
   }
   const list = newList(id, new Date().toISOString(), typeof title === "string" ? title : "", at);
   await db

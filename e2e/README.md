@@ -36,7 +36,6 @@ bash e2e/serve.sh places             # just start it, to poke at by hand (stop: 
 | e2e-extract | Extract: reading on the phone, tidying, sharing, copying |
 | e2e-extract-ai | Extract's AI reading: access code, OpenRouter (stand-in), phone fallback |
 | e2e-saved-texts | Saved texts: phone to computer, corrections on either, Copy/Download/Done/Delete, offline, layouts |
-| e2e-bookops | BookOps: the Extract tab's two options, camera (Space, stop/start), barcode, databases and AI filling in, typed text kept, photos added to an open book, same-ISBN tags, price check links, web store (stand-in), phone as the ISBN scanner and the camera (Needs photos, back-cover photos), computer camera off by default |
 | e2e-nav | the bottom rows |
 | e2e-lists | Lists: to-dos the same on computer and phone, add (paste → one line), 3 s tick to Done, edit by ⋯ / long press, offline, old lists converted, 12 hours, Keep until, Don't expire, Deleted lists, the shared order |
 | e2e-launch | installed app opening on Evaluate |
@@ -69,3 +68,6 @@ replaces the app any of them serves. So never start a run, or build, while
 another run is still going (a background full run included):
 they knock each other's server over, and the failures look like real ones
 (`ECONNREFUSED`, click timeouts, missing rows). Wait for it, or stop it first.
+
+Asleep (kept, not run): `e2e/asleep/` — suites for parts of the app put to
+sleep. BookOps' suite is there since V37.4; see `e2e/asleep/README.md`.

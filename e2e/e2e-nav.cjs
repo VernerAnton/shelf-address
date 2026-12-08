@@ -50,6 +50,8 @@ const visible = (loc, t = 15000) => loc.first().waitFor({ state: "visible", time
   await extract.getByRole("link", { name: "BookOps" }).click();
   await page.waitForURL(/\/extract\/bookops$/);
   check("BookOps opens from the Extract row, marked", await visible(page.getByRole("heading", { name: "BookOps" })) && (await current(main)) === "Extract" && (await current(extract)) === "BookOps");
+  // Asleep since V37.4 (§40): a landing page saying it's coming.
+  check("BookOps: asleep, says it's coming soon", await visible(page.getByText(/^Coming soon\. BookOps/)) && (await page.getByRole("region", { name: "Camera scanner" }).count()) === 0);
   check("BookOps' end clear of both rows", await clearOfRows());
 
   await main.getByRole("link", { name: "Sections" }).click();

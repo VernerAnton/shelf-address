@@ -1076,3 +1076,14 @@ the computer and the phone. Run and the big text box are gone.
   from the before-0017 backup, and V37.1 corrected the rule); `text`, `run_text`, `run_at` and `ticks`
   are no longer used. Offline: as before, every change is kept on the device
   and sent when the connection is back.
+
+## 40. BookOps asleep (V37.4).
+
+The owner put BookOps to sleep — kept, not deleted. Its page in the Extract
+row (still there, left of Text Extract) is a landing page: "Coming soon".
+All of BookOps stays in the code — the computer and phone screens
+(app/extract/bookops/bookops-screen.tsx, bookops-phone.tsx), its API, lib,
+table and photos — just not shown; the page's comment has what it was, to
+put back. Its suite, flaky on a busy test machine (a fake camera's real-time
+barcode reading against fixed time limits), moved to `e2e/asleep/` and no
+longer runs.

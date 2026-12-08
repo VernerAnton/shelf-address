@@ -1041,9 +1041,10 @@ computer, top to bottom on the phone.
 - **Computer:** drag a list by the grip (⋮⋮) before its title; the others
   slide aside to show where it will land, and letting go puts it there. Esc
   while dragging puts it back. The grip's arrow keys move it one place.
-- **Phone:** V36 had Reorder with ↑ ↓; V37 took it out at the owner's
-  request — the order is set on the computer, and the phone follows it.
-- New and restored lists go first. `quick_lists.position` (migration 0016;
+- **Phone:** Reorder, then ↑ ↓ on each list, and Done. (V37 took it out
+  at the owner's request; V37.5 brought it back.) A move on either shows on
+  the other within seconds.
+- New and restored lists go last (V37.5; first until then). `quick_lists.position` (migration 0016;
   smallest first, existing lists kept newest-first). A move changes only the
   moved list's position (halfway between its new neighbours), so two devices
   moving different lists can't undo each other.

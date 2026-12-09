@@ -2,7 +2,6 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { useSearchParams } from "next/navigation";
 import { useQuickLists } from "@/lib/client/quick-lists";
 import { ArrowDownIcon, ArrowUpIcon, GripIcon, TrashIcon } from "@/components/icons";
 import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
@@ -18,7 +17,10 @@ import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type
  * untick there to bring it back). A to-do is edited from ⋯ on the computer, by
  * a long press on the phone.
  *
- * Computer: the lists side by side. Phone: all the lists; open one.
+ * Computer: the lists side by side. Phone (V37.6): the lists one under
+ * another, all open as on the computer — tap a list's header to fold it to one
+ * line (remembered on that phone); its keeping (Keep until, Don't expire,
+ * delete) and its title are behind ⋯.
  *
  * A list goes to Deleted lists 12 hours after its last change, unless "Keep
  * until" says a later day or "Don't expire" is ticked; Deleted lists keeps it
@@ -135,29 +137,16 @@ export function ListsScreen() {
   const wide = useSyncExternalStore(subscribeWide, () => matchMedia(WIDE).matches, () => null);
   const store = useQuickLists();
   const now = useNow();
-  const params = useSearchParams();
-  const openId = params.get("list");
   const [focusId, setFocusId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
-  const openedHere = useRef(false);
   const finishing = useFinishing(store.change);
+  const folds = useFolded();
 
   const titles = [...new Set([...store.lists, ...store.deleted].map((l) => l.title.trim()).filter(Boolean))].slice(0, 8);
 
-  const open = (id: string) => {
-    openedHere.current = true;
-    window.history.pushState(null, "", `?list=${encodeURIComponent(id)}`);
-  };
-  const back = () => {
-    if (openedHere.current) {
-      openedHere.current = false;
-      window.history.back();
-    } else window.history.replaceState(null, "", "/lists");
-  };
   const add = () => {
     const id = store.create();
     setFocusId(id);
-    if (!wide) open(id);
   };
 
   if (wide === null || !store.loaded) {
@@ -188,30 +177,6 @@ export function ListsScreen() {
   const body = (list: QuickList, grip?: ReactNode) => (
     <ListBody list={list} now={now} wide={wide} grip={grip} autoFocus={focusId === list.id} finishing={finishing} onChange={(p) => store.change(list.id, p)} />
   );
-
-  // Phone, one list open.
-  const opened = !wide && openId ? store.lists.find((l) => l.id === openId) : undefined;
-  if (!wide && openId) {
-    return (
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3 px-4 pt-4 pb-6">
-        {titleList}
-        <button type="button" onClick={back} className="flex h-11 items-center gap-1 self-start pr-3 text-accent" aria-label="All lists">
-          <span aria-hidden className="text-2xl leading-none">
-            ←
-          </span>
-          All lists
-        </button>
-        {opened ? (
-          <section aria-label={titleOf(opened)} className="flex flex-col gap-3">
-            {body(opened)}
-          </section>
-        ) : (
-          <p className={QUIET}>This list isn&apos;t here any more — it may have been deleted. Deleted lists are under All lists.</p>
-        )}
-        {status}
-      </main>
-    );
-  }
 
   return (
     <main className={`mx-auto flex w-full flex-1 flex-col gap-4 px-4 pt-6 pb-6 ${wide ? "max-w-[96rem]" : "max-w-md"}`}>
@@ -265,23 +230,20 @@ export function ListsScreen() {
           ))}
         </ul>
       ) : (
-        <ul aria-label="Lists" className="flex flex-col gap-2">
+        <div aria-label="Lists" className="flex flex-col gap-3">
           {store.lists.map((list) => (
-            <li key={list.id}>
-              <button type="button" onClick={() => open(list.id)} className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{titleOf(list)}</span>
-                  <span className={`block ${QUIET}`}>
-                    {counts(list)} · {timeLeft(list, now)}
-                  </span>
-                </span>
-                <span aria-hidden className="text-muted">
-                  ›
-                </span>
-              </button>
-            </li>
+            <PhoneList
+              key={list.id}
+              list={list}
+              now={now}
+              isNew={focusId === list.id}
+              folded={folds.folded.includes(list.id)}
+              onFold={() => folds.toggle(list.id)}
+              finishing={finishing}
+              onChange={(p) => store.change(list.id, p)}
+            />
           ))}
-        </ul>
+        </div>
       )}
 
       <Deleted lists={store.deleted} onRestore={store.restore} />
@@ -289,55 +251,34 @@ export function ListsScreen() {
   );
 }
 
-/** A list: its title, its to-dos (and Done), adding one, and its keeping. The same on the computer and the phone. */
-function ListBody({
-  list,
-  now,
-  wide,
-  grip,
-  autoFocus,
-  finishing,
-  onChange,
-}: {
-  list: QuickList;
-  now: number;
-  wide: boolean;
-  /** The computer's handle for moving the list (§38), before the title. */
-  grip?: ReactNode;
-  autoFocus: boolean;
-  finishing: Finishing;
-  onChange: (patch: ListPatch) => void;
-}) {
+/** A list's title, editable; Enter goes on to adding the first thing. */
+function TitleInput({ list, autoFocus, addRef, onChange }: { list: QuickList; autoFocus: boolean; addRef: React.RefObject<HTMLTextAreaElement | null>; onChange: (patch: ListPatch) => void }) {
+  return (
+    <input
+      aria-label="Title"
+      list="list-titles"
+      value={list.title}
+      placeholder="Title, e.g. the warehouse"
+      autoFocus={autoFocus}
+      autoComplete="off"
+      enterKeyHint="next"
+      onChange={(e) => onChange({ title: e.target.value })}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addRef.current?.focus();
+        }
+      }}
+      className="h-11 w-full min-w-0 rounded-xl border border-line bg-background px-3 text-lg font-semibold outline-none focus:border-accent"
+    />
+  );
+}
+
+/** A list's to-dos, adding one, and its Done: the same on the computer and the phone. */
+function Todos({ list, wide, finishing, addRef, onChange }: { list: QuickList; wide: boolean; finishing: Finishing; addRef: React.RefObject<HTMLTextAreaElement | null>; onChange: (patch: ListPatch) => void }) {
   const { todo, done } = split(list);
-  const addRef = useRef<HTMLTextAreaElement>(null);
   return (
     <>
-      <div className="flex items-center gap-1">
-        {grip}
-        <input
-          aria-label="Title"
-          list="list-titles"
-          value={list.title}
-          placeholder="Title, e.g. the warehouse"
-          autoFocus={autoFocus}
-          autoComplete="off"
-          enterKeyHint="next"
-          onChange={(e) => onChange({ title: e.target.value })}
-          onKeyDown={(e) => {
-            // Enter: on to adding the first thing.
-            if (e.key === "Enter") {
-              e.preventDefault();
-              addRef.current?.focus();
-            }
-          }}
-          className="h-11 w-full min-w-0 rounded-xl border border-line bg-background px-3 text-lg font-semibold outline-none focus:border-accent"
-        />
-      </div>
-      <div className={`flex flex-wrap justify-between gap-x-3 ${QUIET}`}>
-        <p aria-label="Count">{counts(list)}</p>
-        <span aria-label="Kept for">{timeLeft(list, now)}</span>
-      </div>
-
       {todo.length > 0 ? (
         <ul aria-label="To do" className={`flex flex-col divide-y divide-line rounded-xl border border-line bg-background ${wide ? "max-h-[calc(100dvh-25rem)] overflow-y-auto" : ""}`}>
           {todo.map((item) => (
@@ -368,9 +309,132 @@ function ListBody({
           <p className={`px-3 py-2 ${QUIET}`}>Kept 3 days. Untick one to put it back on the list.</p>
         </details>
       )}
+    </>
+  );
+}
 
+/** A list on the computer: grip and title, its count and time left, its to-dos, its keeping. */
+function ListBody({
+  list,
+  now,
+  wide,
+  grip,
+  autoFocus,
+  finishing,
+  onChange,
+}: {
+  list: QuickList;
+  now: number;
+  wide: boolean;
+  /** The computer's handle for moving the list (§38), before the title. */
+  grip?: ReactNode;
+  autoFocus: boolean;
+  finishing: Finishing;
+  onChange: (patch: ListPatch) => void;
+}) {
+  const addRef = useRef<HTMLTextAreaElement>(null);
+  return (
+    <>
+      <div className="flex items-center gap-1">
+        {grip}
+        <TitleInput list={list} autoFocus={autoFocus} addRef={addRef} onChange={onChange} />
+      </div>
+      <div className={`flex flex-wrap justify-between gap-x-3 ${QUIET}`}>
+        <p aria-label="Count">{counts(list)}</p>
+        <span aria-label="Kept for">{timeLeft(list, now)}</span>
+      </div>
+      <Todos list={list} wide={wide} finishing={finishing} addRef={addRef} onChange={onChange} />
       <Keeping list={list} now={now} onChange={onChange} />
     </>
+  );
+}
+
+/** Folded lists on this phone (V37.6): kept on the device only, a convenience. */
+function useFolded() {
+  const KEY = "lists:folded";
+  const [folded, setFolded] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from this device after the first draw
+      if (Array.isArray(saved)) setFolded(saved.filter((x) => typeof x === "string"));
+    } catch {
+      // nothing kept, or no storage: all open
+    }
+  }, []);
+  return {
+    folded,
+    toggle: (id: string) =>
+      setFolded((f) => {
+        const next = f.includes(id) ? f.filter((x) => x !== id) : [...f, id].slice(-50);
+        try {
+          localStorage.setItem(KEY, JSON.stringify(next));
+        } catch {
+          // kept for now only
+        }
+        return next;
+      }),
+  };
+}
+
+/**
+ * A list on the phone (V37.6): open, as on the computer. Its header — title,
+ * count, time left — folds it to one line and back. ⋯ opens its title and its
+ * keeping (Keep until, Don't expire, delete); a new list starts with them open.
+ */
+function PhoneList({
+  list,
+  now,
+  isNew,
+  folded,
+  onFold,
+  finishing,
+  onChange,
+}: {
+  list: QuickList;
+  now: number;
+  isNew: boolean;
+  folded: boolean;
+  onFold: () => void;
+  finishing: Finishing;
+  onChange: (patch: ListPatch) => void;
+}) {
+  const [settings, setSettings] = useState(isNew);
+  const addRef = useRef<HTMLTextAreaElement>(null);
+  const open = !folded;
+  return (
+    <section aria-label={titleOf(list)} className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-2.5">
+      <div className="flex items-center gap-1">
+        <button type="button" onClick={onFold} aria-expanded={open} aria-label={`${titleOf(list)} — ${open ? "fold" : "open"}`} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left">
+          <span aria-hidden className={`shrink-0 text-muted transition-transform ${open ? "" : "-rotate-90"}`}>
+            ▾
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-lg font-semibold">{titleOf(list)}</span>
+            <span className={`block ${QUIET}`}>
+              <span aria-label="Count">{counts(list)}</span> · <span aria-label="Kept for">{timeLeft(list, now)}</span>
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSettings((x) => !x)}
+          aria-expanded={settings}
+          aria-label={`Settings for ${titleOf(list)}`}
+          title="Title, Keep until, Don't expire, delete"
+          className={`flex size-11 shrink-0 items-center justify-center rounded-lg text-xl leading-none ${settings ? "bg-accent/10 text-accent" : "text-muted"}`}
+        >
+          ⋯
+        </button>
+      </div>
+      {settings && (
+        <div className="flex flex-col gap-2 rounded-xl bg-background p-2.5">
+          <TitleInput list={list} autoFocus={isNew} addRef={addRef} onChange={onChange} />
+          <Keeping list={list} now={now} onChange={onChange} />
+        </div>
+      )}
+      {open && <Todos list={list} wide={false} finishing={finishing} addRef={addRef} onChange={onChange} />}
+    </section>
   );
 }
 

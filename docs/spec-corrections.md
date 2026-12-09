@@ -1088,3 +1088,18 @@ table and photos — just not shown; the page's comment has what it was, to
 put back. Its suite, flaky on a busy test machine (a fake camera's real-time
 barcode reading against fixed time limits), moved to `e2e/asleep/` and no
 longer runs.
+
+## 41. Lists on the phone, all open (V37.6).
+
+To make Lists quicker to read on the phone, its lists are shown as on the
+computer: one under another, all open, in the shared order — no tapping in
+and out of a list (the ← All lists arrow is gone).
+
+- **Fold:** tap a list's header (▾, its title, "3 to do · Deleted in 12 h")
+  to fold it to that one line, and again to open it. Folds are remembered on
+  that phone (localStorage `lists:folded`), not shared.
+- **⋯** beside the header opens the list's title and its keeping — Keep
+  until, Don't expire, the bin — out of the way otherwise. A new list starts
+  with them open and its title ready to type; Enter goes on to adding.
+- Everything else as before: to-dos, the 3-second tick, long press to edit,
+  Done, Reorder.

@@ -89,11 +89,24 @@ const t = suite();
 
   // --- The phone: the same to-dos.
   await page.goto("/lists");
-  const cards = page.getByRole("list", { name: "Lists" });
-  check("phone: the list, 3 to do", await until(async () => /3 to do · Deleted in 1[12] h/.test(await cards.getByRole("button", { name: /X list/ }).innerText())));
-  await cards.getByRole("button", { name: /X list/ }).click();
-  await page.waitForURL(/\?list=/);
+  // The phone (V37.6): the lists one under another, open as on the computer.
   const px = page.getByRole("region", { name: "X list" });
+  const header = (r, name) => r.getByRole("button", { name: new RegExp(`^${name} — (fold|open)$`) });
+  check("phone: the list open at once, 3 to do", await visible(px.getByRole("list", { name: "To do" })) && await until(async () => /3 to do · Deleted in 1[12] h/.test(await header(px, "X list").innerText())));
+  check("phone: no tapping into a list (no back arrow)", (await page.getByRole("button", { name: "All lists" }).count()) === 0);
+  // Its title and keeping are behind ⋯.
+  check("phone: Keep until, Don't expire and the bin out of the way", (await px.getByLabel("Keep until").count()) === 0 && (await px.getByRole("button", { name: "Delete list" }).count()) === 0);
+  await px.getByRole("button", { name: "Settings for X list" }).click();
+  check("⋯: the title, Keep until, Don't expire and the bin", await visible(px.getByLabel("Title", { exact: true })) && await visible(px.getByLabel("Keep until")) && await visible(px.getByRole("checkbox", { name: "Don't expire" })) && await visible(px.getByRole("button", { name: "Delete list" })));
+  await px.getByRole("button", { name: "Settings for X list" }).click();
+  check("⋯ again: put away", (await px.getByLabel("Keep until").count()) === 0);
+  // Fold: the header folds it to one line; the phone remembers.
+  await header(px, "X list").click();
+  check("tap the header: folded to one line", (await px.getByRole("list", { name: "To do" }).count()) === 0 && (await header(px, "X list").getAttribute("aria-expanded")) === "false");
+  await page.reload();
+  check("…still folded after a reload", await visible(header(px, "X list")) && (await px.getByRole("list", { name: "To do" }).count()) === 0);
+  await header(px, "X list").click();
+  check("tap again: open", await visible(px.getByRole("list", { name: "To do" })));
   check("phone: the same to-dos, same look", (await rowTexts(px, "To do")) === "Tuntematon sotilas Väinö Linna WSOY 1954 | Kalevala | Seitsemän veljestä");
   check("phone: no ⋯ (a long press instead)", (await px.getByRole("button", { name: /^Edit / }).count()) === 0);
 
@@ -160,10 +173,8 @@ const t = suite();
   await page.context().setOffline(false);
   check("back online: sent", await until(() => items("X list").find((i) => i.text === "Kalevala").done_at, 20000));
 
-  // --- Back arrow; Keep until.
-  await page.getByRole("button", { name: "All lists" }).click();
-  check("back arrow: all the lists", await visible(cards) && !/\?list=/.test(page.url()));
-  check("card: 1 to do · 1 done", /1 to do · 1 done/.test(await cards.getByRole("button", { name: /X list/ }).innerText()));
+  // --- The header's count; Keep until.
+  check("phone header: 1 to do · 1 done", /1 to do · 1 done/.test(await header(px, "X list").innerText()));
   const inTwoDays = new Date(Date.now() + 2 * 24 * 3600 * 1000);
   const ymd = `${inTwoDays.getFullYear()}-${String(inTwoDays.getMonth() + 1).padStart(2, "0")}-${String(inTwoDays.getDate()).padStart(2, "0")}`;
   await x.getByLabel("Keep until").fill(ymd);
@@ -213,18 +224,21 @@ const t = suite();
 
   // --- A new list on the phone.
   await page.getByRole("button", { name: "+ New list" }).click();
-  check("phone New list: opens it", await visible(page.getByRole("button", { name: "All lists" })) && /\?list=/.test(page.url()));
-  await page.getByLabel("Title", { exact: true }).fill("Phone list");
-  await page.getByLabel("Add a to-do").fill("Yksi");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  check("phone: added", await visible(page.getByRole("checkbox", { name: "Yksi" })));
+  const fresh = page.getByRole("region", { name: "Untitled list" });
+  check("phone New list: at the end, its title ready to type", await visible(fresh.getByLabel("Title", { exact: true })) && await until(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Title"), 3000));
+  await page.keyboard.type("Phone list");
+  await page.keyboard.press("Enter");
+  check("…Enter: on to adding", await until(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Add a to-do"), 3000));
+  await page.keyboard.type("Yksi");
+  await page.keyboard.press("Enter");
+  check("phone: added", await visible(page.getByRole("region", { name: "Phone list" }).getByRole("checkbox", { name: "Yksi" })));
   check("computer gets the phone's list", await visible(pc.getByRole("region", { name: "Phone list" }), 15000));
 
   // --- Order (V36): the same on both; dragged by the grip on the computer, Reorder on the phone
   // (back in V37.5); new lists go last (V37.5).
   const regionsInOrder = () => pc.locator("section[data-list-id]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")).join(" | "));
-  const cardsInOrder = () => cards.getByRole("listitem").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim()).join(" | "));
-  await page.getByRole("button", { name: "All lists" }).click();
+  // The phone's order: its lists, or (in Reorder) its rows.
+  const cardsInOrder = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Lists"] > section, ul[aria-label="Lists"] > li')].map((e) => e.getAttribute("aria-label") ?? e.innerText.split("\n")[0].trim()).join(" | "));
   check("a new list goes last: the phone's list right", (await regionsInOrder()) === "X list | Phone list", await regionsInOrder());
   const grip = (name) => pc.getByRole("button", { name: `Move ${name}`, exact: true });
   const centre = async (loc) => { const r = await loc.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };

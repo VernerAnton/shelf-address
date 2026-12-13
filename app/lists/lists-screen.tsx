@@ -280,7 +280,8 @@ function Todos({ list, wide, finishing, addRef, onChange }: { list: QuickList; w
   return (
     <>
       {todo.length > 0 ? (
-        <ul aria-label="To do" className={`flex flex-col divide-y divide-line rounded-xl border border-line bg-background ${wide ? "max-h-[calc(100dvh-25rem)] overflow-y-auto" : ""}`}>
+        // As long as its to-dos (V37.7): a height limit here squeezed long lists' rows into each other.
+        <ul aria-label="To do" className="flex flex-col divide-y divide-line rounded-xl border border-line bg-background">
           {todo.map((item) => (
             <TodoRow
               key={item.id}
@@ -507,7 +508,7 @@ function TodoRow({ item, wide, ticking, onTick, onChange }: { item: ListItem; wi
 
   if (editing !== null) {
     return (
-      <li className="flex flex-col gap-2 bg-surface p-2.5">
+      <li className="flex shrink-0 flex-col gap-2 bg-surface p-2.5">
         <FitTextarea
           aria-label="Edit to-do"
           autoFocus
@@ -546,7 +547,7 @@ function TodoRow({ item, wide, ticking, onTick, onChange }: { item: ListItem; wi
 
   return (
     <li
-      className="relative flex items-center gap-1 overflow-hidden select-none [-webkit-touch-callout:none]"
+      className="relative flex shrink-0 items-center gap-1 overflow-hidden select-none [-webkit-touch-callout:none]"
       // The phone's long press: half a second without moving opens it for editing.
       onPointerDown={(e) => {
         if (wide || e.pointerType === "mouse" || (e.target as HTMLElement).closest("input,button")) return;

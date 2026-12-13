@@ -283,6 +283,27 @@ const t = suite();
   await pc.keyboard.type("Z list");
   check("a new list goes last", await until(async () => (await regionsInOrder()) === "Phone list | X list | Z list", 5000), await regionsInOrder());
 
+  // --- A long list on the computer grows with its to-dos (V37.7): its rows were squeezed into
+  // each other under a height limit.
+  const z = pc.getByRole("region", { name: "Z list" });
+  await pc.keyboard.press("Enter");
+  for (let i = 1; i <= 14; i++) {
+    await pc.keyboard.type(`Kirja ${i} — Suomalaisen kansanuskon pitkä nimi, joka menee kahdelle riville - Tekijä Etunimi`);
+    await pc.keyboard.press("Enter");
+  }
+  await until(async () => (await z.getByRole("list", { name: "To do" }).getByRole("listitem").count()) === 14, 5000);
+  const layout = await z.getByRole("list", { name: "To do" }).evaluate((ul) => {
+    const rows = [...ul.children].map((li) => li.getBoundingClientRect());
+    const texts = [...ul.querySelectorAll("li label > span")].map((sp) => ({ span: sp.getBoundingClientRect(), li: sp.closest("li").getBoundingClientRect() }));
+    return {
+      overlap: rows.some((r, i) => i > 0 && r.top < rows[i - 1].bottom - 1),
+      spill: texts.some(({ span, li }) => span.bottom > li.bottom + 1 || span.top < li.top - 1),
+      scrolls: ul.scrollHeight > ul.clientHeight + 1,
+    };
+  });
+  check("long list: no to-do overlaps another", !layout.overlap && !layout.spill, JSON.stringify(layout));
+  check("long list: grows instead of scrolling inside", !layout.scrolls, JSON.stringify(layout));
+
   await b.close();
   t.done();
 })().catch(t.crash);

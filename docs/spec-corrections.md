@@ -1103,3 +1103,9 @@ and out of a list (the ← All lists arrow is gone).
   with them open and its title ready to type; Enter goes on to adding.
 - Everything else as before: to-dos, the 3-second tick, long press to edit,
   Done, Reorder.
+
+**V37.7:** on the computer a long list scrolls inside its column (lists
+stay a tidy height side by side); its to-dos can no longer be squeezed —
+until then, the scroll box let the browser shrink the rows to fit, and long
+titles ran into each other. On the phone a long list grows (a scroll box in
+a scrolling page is fiddly with a thumb).

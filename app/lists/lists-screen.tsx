@@ -280,8 +280,10 @@ function Todos({ list, wide, finishing, addRef, onChange }: { list: QuickList; w
   return (
     <>
       {todo.length > 0 ? (
-        // As long as its to-dos (V37.7): a height limit here squeezed long lists' rows into each other.
-        <ul aria-label="To do" className="flex flex-col divide-y divide-line rounded-xl border border-line bg-background">
+        // Computer: a long list scrolls inside its column, the lists staying a tidy height side by side.
+        // (Until V37.7 that squeezed the rows into each other — they shrank to fit; they can't now.)
+        // Phone: it grows — a scroll box inside the scrolling page is fiddly with a thumb.
+        <ul aria-label="To do" className={`flex flex-col divide-y divide-line rounded-xl border border-line bg-background ${wide ? "max-h-[max(16rem,calc(100dvh-25rem))] overflow-y-auto overscroll-contain" : ""}`}>
           {todo.map((item) => (
             <TodoRow
               key={item.id}

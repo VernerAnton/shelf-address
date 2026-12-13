@@ -283,8 +283,8 @@ const t = suite();
   await pc.keyboard.type("Z list");
   check("a new list goes last", await until(async () => (await regionsInOrder()) === "Phone list | X list | Z list", 5000), await regionsInOrder());
 
-  // --- A long list on the computer grows with its to-dos (V37.7): its rows were squeezed into
-  // each other under a height limit.
+  // --- A long list (V37.7): on the computer it scrolls inside its column, its rows never squeezed
+  // into each other (as they were until V37.7); on the phone it grows.
   const z = pc.getByRole("region", { name: "Z list" });
   await pc.keyboard.press("Enter");
   for (let i = 1; i <= 14; i++) {
@@ -292,7 +292,7 @@ const t = suite();
     await pc.keyboard.press("Enter");
   }
   await until(async () => (await z.getByRole("list", { name: "To do" }).getByRole("listitem").count()) === 14, 5000);
-  const layout = await z.getByRole("list", { name: "To do" }).evaluate((ul) => {
+  const layoutOf = (ul) => ul.evaluate((ul) => {
     const rows = [...ul.children].map((li) => li.getBoundingClientRect());
     const texts = [...ul.querySelectorAll("li label > span")].map((sp) => ({ span: sp.getBoundingClientRect(), li: sp.closest("li").getBoundingClientRect() }));
     return {
@@ -301,8 +301,15 @@ const t = suite();
       scrolls: ul.scrollHeight > ul.clientHeight + 1,
     };
   });
-  check("long list: no to-do overlaps another", !layout.overlap && !layout.spill, JSON.stringify(layout));
-  check("long list: grows instead of scrolling inside", !layout.scrolls, JSON.stringify(layout));
+  const pcLayout = await layoutOf(z.getByRole("list", { name: "To do" }));
+  check("computer, long list: no to-do overlaps another", !pcLayout.overlap && !pcLayout.spill, JSON.stringify(pcLayout));
+  check("computer, long list: scrolls inside its column", pcLayout.scrolls, JSON.stringify(pcLayout));
+  await z.getByRole("checkbox", { name: /^Kirja 14 / }).scrollIntoViewIfNeeded();
+  check("…down to the last one", await z.getByRole("checkbox", { name: /^Kirja 14 / }).isVisible());
+  const pz = page.getByRole("region", { name: "Z list" });
+  await until(async () => (await pz.getByRole("list", { name: "To do" }).getByRole("listitem").count()) === 14, 15000);
+  const phoneLayout = await layoutOf(pz.getByRole("list", { name: "To do" }));
+  check("phone, long list: grows, nothing overlapping", !phoneLayout.overlap && !phoneLayout.spill && !phoneLayout.scrolls, JSON.stringify(phoneLayout));
 
   await b.close();
   t.done();

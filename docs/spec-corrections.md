@@ -1088,3 +1088,49 @@ table and photos — just not shown; the page's comment has what it was, to
 put back. Its suite, flaky on a busy test machine (a fake camera's real-time
 barcode reading against fixed time limits), moved to `e2e/asleep/` and no
 longer runs.
+
+## 41. Lists on the phone, all open (V37.6).
+
+To make Lists quicker to read on the phone, its lists are shown as on the
+computer: one under another, all open, in the shared order — no tapping in
+and out of a list (the ← All lists arrow is gone).
+
+- **Fold:** tap a list's header (▾, its title, "3 to do · Deleted in 12 h")
+  to fold it to that one line, and again to open it. Folds are remembered on
+  that phone (localStorage `lists:folded`), not shared.
+- **⋯** beside the header opens the list's title and its keeping — Keep
+  until, Don't expire, the bin — out of the way otherwise. A new list starts
+  with them open and its title ready to type; Enter goes on to adding.
+- Everything else as before: to-dos, the 3-second tick, long press to edit,
+  Done, Reorder.
+
+**V37.7:** on the computer a long list scrolls inside its column (lists
+stay a tidy height side by side); its to-dos can no longer be squeezed —
+until then, the scroll box let the browser shrink the rows to fit, and long
+titles ran into each other. On the phone a long list grows (a scroll box in
+a scrolling page is fiddly with a thumb).
+
+## 42. Order lists (V38).
+
+A list can be one customer's order — another shop, a library — with the
+"Order list" checkbox beside Don't expire (on the phone, under ⋯).
+
+- **To get / We have** in place of To do / Done: ticking a book (the same
+  3-second red fill) moves it to We have, which isn't crossed out and stays
+  until the order is finished — never cleared after 3 days.
+- **Amount and price** beside each book: the amount (1 unless changed) and
+  an optional price **per copy**, typed "12,50" or "12.50", shown the
+  Finnish way ("12,50 €").
+- **Total** at the top: every book's amount × price, got or not — what the
+  customer pays; no breakdown is shown. Typed over, it's a **deal** price:
+  green-edged, with "Deal · calculated 52,50 €" and **Use calculated** to go
+  back. The count line shows "3 to get · 1 we have · 45,00 €".
+- **Order finished** (green, asks first) clears the books and the deal into
+  **Past orders** — each with its date, its books as they were (amount,
+  price, got or not) and what was paid — kept 30 days; the list itself, its
+  title and settings stay for the customer's next order. Sent twice (no
+  signal, retried), the second does nothing.
+- Order lists don't expire: turning one on ticks Don't expire.
+- Migration 0018: `quick_lists.is_order`, `deal_cents`;
+  `quick_list_items.quantity`, `price_cents`; `quick_list_orders`. Suite:
+  e2e/e2e-orders.cjs.

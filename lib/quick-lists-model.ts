@@ -17,8 +17,23 @@ export type ListItem = {
   /** Its place in the list: smallest first. */
   position: number;
   createdAt: string;
-  /** In Done since then, or null. */
+  /** In Done since then, or null. (In an order list, Done is "We have".) */
   doneAt: string | null;
+  /** How many copies (V38, order lists): 1 unless changed. */
+  quantity: number;
+  /** Price per copy in cents (V38, order lists), or null if none given. */
+  priceCents: number | null;
+};
+
+/** A finished order, kept 30 days (V38): what it was, as it was when finished. */
+export type PastOrder = {
+  id: string;
+  finishedAt: string;
+  items: { text: string; quantity: number; priceCents: number | null; had: boolean }[];
+  /** The books' prices added up. */
+  computedCents: number;
+  /** The deal price, if one was typed over the total. */
+  dealCents: number | null;
 };
 
 export type QuickList = {
@@ -36,6 +51,16 @@ export type QuickList = {
   deletedReason: "expired" | "deleted" | null;
   /** Where it stands among the lists (V36): smallest first — left on the computer, top on the phone. */
   position: number;
+  /**
+   * An order list (V38): one customer's order — To get and We have, an amount
+   * and a price per book, a total (with a deal price typed over it), and Order
+   * finished, which clears its books into Past orders and keeps the list.
+   */
+  isOrder: boolean;
+  /** The total typed over the computed one (a special deal), in cents, or null. */
+  dealCents: number | null;
+  /** Its finished orders, newest first, kept 30 days. */
+  pastOrders: PastOrder[];
 };
 
 /** One change to a list. Several fields may come together. */
@@ -51,8 +76,14 @@ export type ListPatch = {
   position?: number;
   /** A new to-do, at the end of the list (the device makes the id, so a resend adds it once). */
   add?: { id: string; text: string };
-  /** A to-do's text changed. */
-  edit?: { id: string; text: string };
+  /** A to-do's text, amount or price changed (whichever are given). */
+  edit?: { id: string; text?: string; quantity?: number; priceCents?: number | null };
+  /** Order list on or off (V38). On, it doesn't expire. */
+  order?: boolean;
+  /** A deal price over the total, in cents, or null for the computed total. */
+  dealCents?: number | null;
+  /** Order finished: its books go to Past orders (under this id) and the list is emptied. */
+  finishOrder?: { id: string };
   /** Ticked into Done, or unticked back to the end of the list. */
   done?: { id: string; done: boolean };
   /** A to-do taken off altogether. */
@@ -65,6 +96,11 @@ export const TITLE_MAX = 120;
 export const ITEM_MAX = 1000;
 /** Done to-dos are kept this long (or until their list is gone). */
 export const DONE_KEEP_DAYS = 3;
+/** Finished orders are kept this long (V38). */
+export const PAST_ORDER_KEEP_DAYS = 30;
+/** At most this many copies, and this many cents (100 000 €), per line. */
+export const QUANTITY_MAX = 999;
+export const PRICE_MAX_CENTS = 10_000_000;
 /** How far ahead "Keep until" may go. */
 export const KEEP_UNTIL_MAX_DAYS = 60;
 /**
@@ -140,8 +176,33 @@ export function newList(id: string, now: string, title = "", position = 0): Quic
     keepUntil: null,
     deletedAt: null,
     deletedReason: null,
+    isOrder: false,
+    dealCents: null,
+    pastOrders: [],
   };
 }
+
+/** The books' prices added up: every book in the order, To get and We have alike (amount × price). */
+export const computedCents = (items: Pick<ListItem, "quantity" | "priceCents">[]) => items.reduce((sum, i) => sum + (i.priceCents ?? 0) * (i.quantity || 1), 0);
+
+/** What the customer pays: the deal price if one was typed, else the books' prices added up. */
+export const totalCents = (list: Pick<QuickList, "items" | "dealCents">) => list.dealCents ?? computedCents(list.items ?? []);
+
+/** "12,50 €" — the Finnish way. */
+export const euros = (cents: number) => `${(cents / 100).toLocaleString("fi-FI", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u00a0/g, " ")} €`;
+
+/**
+ * A typed price in cents: "12,50", "12.50", "12,5 €", "12" — or null for an
+ * empty box. Anything else (letters, negative) is NaN.
+ */
+export function parseEuros(text: string): number | null {
+  const t = text.replace(/[€\s\u00a0]/g, "").replace(",", ".");
+  if (!t) return null;
+  if (!/^\d+(\.\d{0,2})?$/.test(t)) return Number.NaN;
+  return Math.round(Number(t) * 100);
+}
+
+const validCents = (c: unknown): c is number => typeof c === "number" && Number.isInteger(c) && c >= 0 && c <= PRICE_MAX_CENTS;
 
 /**
  * A to-do's text as one line (§39): pasted line breaks become spaces, runs of
@@ -168,7 +229,7 @@ const endPosition = (items: ListItem[]) => (items.length ? Math.max(...items.map
  */
 export function applyPatch(list: QuickList, patch: ListPatch, now: string): QuickList {
   if (list.deletedAt && !patch.restore) throw new ListError("This list has been deleted.", 410);
-  const next: QuickList = { ...list, items: [...(list.items ?? [])] };
+  const next: QuickList = { ...list, items: [...(list.items ?? [])], pastOrders: [...(list.pastOrders ?? [])], isOrder: Boolean(list.isOrder), dealCents: list.dealCents ?? null };
   if (patch.restore) {
     next.deletedAt = null;
     next.deletedReason = null;
@@ -197,14 +258,27 @@ export function applyPatch(list: QuickList, patch: ListPatch, now: string): Quic
     if (!text) throw new ListError("Write something to add.");
     if (at(patch.add.id) < 0) {
       const todo = next.items.filter((i) => !i.doneAt);
-      next.items.push({ id: patch.add.id, text, position: endPosition(todo), createdAt: now, doneAt: null });
+      next.items.push({ id: patch.add.id, text, position: endPosition(todo), createdAt: now, doneAt: null, quantity: 1, priceCents: null });
     }
   }
   if (patch.edit && at(patch.edit.id) >= 0) {
-    const text = oneLine(String(patch.edit.text ?? ""));
-    if (!text) throw new ListError("A to-do can't be empty — delete it instead.");
     const i = at(patch.edit.id);
-    next.items[i] = { ...next.items[i], text };
+    const item = { ...next.items[i] };
+    if (patch.edit.text !== undefined) {
+      const text = oneLine(String(patch.edit.text ?? ""));
+      if (!text) throw new ListError("A to-do can't be empty — delete it instead.");
+      item.text = text;
+    }
+    if (patch.edit.quantity !== undefined) {
+      const q = patch.edit.quantity;
+      if (!Number.isInteger(q) || q < 1 || q > QUANTITY_MAX) throw new ListError(`The amount must be a whole number from 1 to ${QUANTITY_MAX}.`);
+      item.quantity = q;
+    }
+    if (patch.edit.priceCents !== undefined) {
+      if (patch.edit.priceCents !== null && !validCents(patch.edit.priceCents)) throw new ListError("The price must be euros and cents, like 12,50.");
+      item.priceCents = patch.edit.priceCents;
+    }
+    next.items[i] = item;
   }
   if (patch.done && at(patch.done.id) >= 0) {
     const i = at(patch.done.id);
@@ -213,6 +287,33 @@ export function applyPatch(list: QuickList, patch: ListPatch, now: string): Quic
     if (!patch.done.done && item.doneAt) next.items[i] = { ...item, doneAt: null, position: endPosition(next.items.filter((x) => !x.doneAt)) };
   }
   if (patch.remove) next.items = next.items.filter((i) => i.id !== patch.remove!.id);
+  if (patch.order !== undefined) {
+    next.isOrder = Boolean(patch.order);
+    // An order list is kept for the customer's next order: it doesn't expire.
+    if (next.isOrder) next.keepUntil = FOREVER;
+  }
+  if (patch.dealCents !== undefined) {
+    if (patch.dealCents !== null && !validCents(patch.dealCents)) throw new ListError("The total must be euros and cents, like 40,00.");
+    next.dealCents = patch.dealCents;
+  }
+  // Sent twice (no signal, retried)? The second does nothing — it mustn't clear books added since.
+  if (patch.finishOrder && !next.pastOrders.some((o) => o.id === patch.finishOrder!.id)) {
+    if (next.items.length) {
+      const items = [...next.items].sort((a, b) => Number(Boolean(a.doneAt)) - Number(Boolean(b.doneAt)) || a.position - b.position);
+      next.pastOrders = [
+        {
+          id: patch.finishOrder.id,
+          finishedAt: now,
+          items: items.map((i) => ({ text: i.text, quantity: i.quantity || 1, priceCents: i.priceCents ?? null, had: Boolean(i.doneAt) })),
+          computedCents: computedCents(next.items),
+          dealCents: next.dealCents,
+        },
+        ...next.pastOrders,
+      ];
+    }
+    next.items = [];
+    next.dealCents = null;
+  }
   if (patch.delete) {
     next.deletedAt = now;
     next.deletedReason = "deleted";

@@ -38,6 +38,7 @@ bash e2e/serve.sh places             # just start it, to poke at by hand (stop: 
 | e2e-saved-texts | Saved texts: phone to computer, corrections on either, Copy/Download/Done/Delete, offline, layouts |
 | e2e-nav | the bottom rows |
 | e2e-lists | Lists: to-dos the same on computer and phone, add (paste → one line), 3 s tick to Done, edit by ⋯ / long press, offline, old lists converted, 12 hours, Keep until, Don't expire, Deleted lists, the shared order |
+| e2e-orders | Order lists: To get / We have, amount and price per copy, the total and a deal price, We have kept, Order finished into Past orders (30 days) |
 | e2e-launch | installed app opening on Evaluate |
 | e2e-update | update prompt, service worker, offline pages |
 

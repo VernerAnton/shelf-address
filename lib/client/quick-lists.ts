@@ -156,8 +156,19 @@ export function useQuickLists() {
     void (async () => {
       const [cached, waiting] = await Promise.all([kvGet<QuickList[]>(CACHE).catch(() => undefined), kvGet<Op[]>(OUTBOX).catch(() => undefined)]);
       if (!alive) return;
-      // Lists kept on this device by a version before to-dos (V37) have no `items`.
-      if (cached) setServer((s) => s ?? cached.map((l) => ({ ...l, items: l.items ?? [] })));
+      // Lists kept on this device by an earlier version lack later fields: to-dos (V37), orders (V38).
+      if (cached)
+        setServer(
+          (s) =>
+            s ??
+            cached.map((l) => ({
+              ...l,
+              items: (l.items ?? []).map((i) => ({ ...i, quantity: i.quantity ?? 1, priceCents: i.priceCents ?? null })),
+              isOrder: l.isOrder ?? false,
+              dealCents: l.dealCents ?? null,
+              pastOrders: l.pastOrders ?? [],
+            })),
+        );
       if (waiting?.length) {
         keep([...waiting, ...outbox.current]);
         void flush();

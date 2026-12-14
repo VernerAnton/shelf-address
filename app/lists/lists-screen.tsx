@@ -453,7 +453,7 @@ function AmountBox({ item, onChange }: { item: ListItem; onChange: (patch: ListP
         if (Number.isInteger(q) && q >= 1 && q <= 999 && q !== item.quantity) onChange({ edit: { id: item.id, quantity: q } });
       }}
       onBlur={() => setDraft(null)}
-      className="h-9 w-12 shrink-0 rounded-lg border border-line bg-background px-1 text-center tabular-nums outline-none focus:border-accent"
+      className="h-9 w-10 shrink-0 rounded-lg border border-line bg-background px-0.5 text-center tabular-nums outline-none focus:border-accent"
     />
   );
 }
@@ -483,7 +483,7 @@ function PriceBox({ item, onChange }: { item: ListItem; onChange: (patch: ListPa
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        className="h-9 w-[4.5rem] rounded-lg border border-line bg-background px-1.5 text-right text-base text-foreground tabular-nums outline-none focus:border-accent"
+        className="h-9 w-16 rounded-lg border border-line bg-background px-1.5 text-right text-base text-foreground tabular-nums outline-none focus:border-accent"
       />
       €
     </span>
@@ -757,7 +757,7 @@ function TodoRow({
         <span className={`min-w-0 text-base break-words ${ticking || (done && !order) ? "text-muted line-through" : ""}`}>{item.text}</span>
       </label>
       {order && (
-        <span className="relative flex shrink-0 items-center gap-1.5">
+        <span className="relative flex shrink-0 items-center gap-1">
           <AmountBox item={item} onChange={onChange} />
           <span aria-hidden className="text-sm text-muted">
             ×

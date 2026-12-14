@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { flushSync } from "react-dom";
 import { useQuickLists } from "@/lib/client/quick-lists";
 import { ArrowDownIcon, ArrowUpIcon, GripIcon, TrashIcon } from "@/components/icons";
-import { expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, split, type ListItem, type ListPatch, type QuickList } from "@/lib/quick-lists-model";
+import { computedCents, euros, expiresAt, KEEP_UNTIL_MAX_DAYS, keptForever, parseEuros, split, totalCents, type ListItem, type ListPatch, type PastOrder, type QuickList } from "@/lib/quick-lists-model";
 
 /**
  * Lists (docs/spec-corrections.md §37–§39), in Sections: lists for trips to
@@ -61,6 +61,11 @@ function timeLeft(list: QuickList, now: number): string {
 
 function counts(list: QuickList): string {
   const { todo, done } = split(list);
+  if (list.isOrder) {
+    if (!todo.length && !done.length) return "No books yet";
+    const total = totalCents(list);
+    return `${todo.length} to get · ${done.length} we have${total || list.dealCents !== null ? ` · ${euros(total)}` : ""}`;
+  }
   if (!todo.length && !done.length) return "Empty";
   return `${todo.length} to do${done.length ? ` · ${done.length} done` : ""}`;
 }
@@ -277,42 +282,211 @@ function TitleInput({ list, autoFocus, addRef, onChange }: { list: QuickList; au
 /** A list's to-dos, adding one, and its Done: the same on the computer and the phone. */
 function Todos({ list, wide, finishing, addRef, onChange }: { list: QuickList; wide: boolean; finishing: Finishing; addRef: React.RefObject<HTMLTextAreaElement | null>; onChange: (patch: ListPatch) => void }) {
   const { todo, done } = split(list);
+  const order = list.isOrder;
+  const row = (item: ListItem, ticking: boolean, onTick: (on: boolean) => void) => (
+    <TodoRow key={item.id} item={item} wide={wide} order={order} ticking={ticking} onTick={onTick} onChange={onChange} />
+  );
+  const undo = (item: ListItem) => (on: boolean) => !on && onChange({ done: { id: item.id, done: false } });
   return (
     <>
       {todo.length > 0 ? (
         // Computer: a long list scrolls inside its column, the lists staying a tidy height side by side.
         // (Until V37.7 that squeezed the rows into each other — they shrank to fit; they can't now.)
         // Phone: it grows — a scroll box inside the scrolling page is fiddly with a thumb.
-        <ul aria-label="To do" className={`flex flex-col divide-y divide-line rounded-xl border border-line bg-background ${wide ? "max-h-[max(14rem,calc(100dvh-31rem))] overflow-y-auto overscroll-contain" : ""}`}>
-          {todo.map((item) => (
-            <TodoRow
-              key={item.id}
-              item={item}
-              wide={wide}
-              ticking={Boolean(finishing.finishing[item.id])}
-              onTick={(on) => (on ? finishing.start(list.id, item.id) : finishing.cancel(item.id))}
-              onChange={onChange}
-            />
-          ))}
+        <ul aria-label={order ? "To get" : "To do"} className={`flex flex-col divide-y divide-line rounded-xl border border-line bg-background ${wide ? "max-h-[max(14rem,calc(100dvh-31rem))] overflow-y-auto overscroll-contain" : ""}`}>
+          {todo.map((item) => row(item, Boolean(finishing.finishing[item.id]), (on) => (on ? finishing.start(list.id, item.id) : finishing.cancel(item.id))))}
         </ul>
       ) : (
-        <p className={`rounded-xl border border-dashed border-line px-3 py-3 ${QUIET}`}>{done.length ? "All done ✓" : "Nothing yet — add the first thing below."}</p>
+        <p className={`rounded-xl border border-dashed border-line px-3 py-3 ${QUIET}`}>
+          {order ? (done.length ? "We have them all ✓" : "No books yet — add the first below.") : done.length ? "All done ✓" : "Nothing yet — add the first thing below."}
+        </p>
       )}
 
-      <AddBox inputRef={addRef} onAdd={(text) => onChange({ add: { id: crypto.randomUUID(), text } })} />
+      <AddBox inputRef={addRef} placeholder={order ? "Add a book…" : "Add a to-do…"} onAdd={(text) => onChange({ add: { id: crypto.randomUUID(), text } })} />
 
-      {done.length > 0 && (
+      {/* An order's "We have" (V38) is part of the order: always shown, kept until the order is finished. */}
+      {order && done.length > 0 && (
+        <section aria-label="We have" className="flex flex-col gap-1.5">
+          <h3 className="px-1 text-sm font-semibold">We have ({done.length})</h3>
+          <ul aria-label="We have" className="flex flex-col divide-y divide-line rounded-xl border border-line bg-background">
+            {done.map((item) => row(item, false, undo(item)))}
+          </ul>
+        </section>
+      )}
+      {!order && done.length > 0 && (
         <details className="rounded-xl border border-line">
           <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">Done ({done.length})</summary>
           <ul aria-label="Done" className="flex flex-col divide-y divide-line border-t border-line">
-            {done.map((item) => (
-              <TodoRow key={item.id} item={item} wide={wide} ticking={false} onTick={(on) => !on && onChange({ done: { id: item.id, done: false } })} onChange={onChange} />
-            ))}
+            {done.map((item) => row(item, false, undo(item)))}
           </ul>
           <p className={`px-3 py-2 ${QUIET}`}>Kept 3 days. Untick one to put it back on the list.</p>
         </details>
       )}
+
+      {order && (todo.length > 0 || done.length > 0) && (
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm("Order finished? Its books are cleared from the list (kept in Past orders for 30 days); the list stays for the next order.")) {
+              onChange({ finishOrder: { id: crypto.randomUUID() } });
+            }
+          }}
+          className={`${BUTTON} bg-isbn text-isbn-contrast`}
+        >
+          Order finished
+        </button>
+      )}
+      {order && <PastOrders orders={list.pastOrders ?? []} />}
     </>
+  );
+}
+
+/**
+ * An order's total (V38), at its top: the books' prices added up — or, typed
+ * over, a deal price, with the calculated one beside it and a way back to it.
+ */
+function OrderTotal({ list, onChange }: { list: QuickList; onChange: (patch: ListPatch) => void }) {
+  const computed = computedCents(list.items ?? []);
+  const shown = list.dealCents ?? computed;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [problem, setProblem] = useState(false);
+  const commit = () => {
+    if (draft === null) return;
+    const cents = parseEuros(draft);
+    setDraft(null);
+    if (Number.isNaN(cents)) return setProblem(true);
+    setProblem(false);
+    // Empty, or the calculated total again: no deal.
+    const deal = cents === null || cents === computed ? null : cents;
+    if (deal !== list.dealCents) onChange({ dealCents: deal });
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <label className="flex items-center gap-2 font-semibold">
+        Total
+        <span className="flex items-center gap-1">
+          <input
+            aria-label="Total"
+            inputMode="decimal"
+            value={draft ?? (shown || list.dealCents !== null ? euros(shown).replace(" €", "") : "")}
+            placeholder="0,00"
+            onFocus={(e) => {
+              setDraft(e.currentTarget.value);
+              e.currentTarget.select();
+            }}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            className={`h-10 w-28 rounded-lg border bg-background px-2 text-right text-lg tabular-nums outline-none focus:border-accent ${list.dealCents !== null ? "border-isbn" : "border-line"}`}
+          />
+          €
+        </span>
+      </label>
+      {list.dealCents !== null && (
+        <span className={`flex items-center gap-1 ${QUIET}`}>
+          <span aria-label="Deal">Deal · calculated {euros(computed)}</span>
+          <button type="button" onClick={() => onChange({ dealCents: null })} className="h-8 rounded-lg px-2 text-accent">
+            Use calculated
+          </button>
+        </span>
+      )}
+      {problem && (
+        <span role="alert" className="text-sm text-danger">
+          Type euros and cents, like 40,00.
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Finished orders (V38): kept 30 days, each with its books as they were. */
+function PastOrders({ orders }: { orders: PastOrder[] }) {
+  if (!orders.length) return null;
+  return (
+    <details className="rounded-xl border border-line">
+      <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">Past orders ({orders.length})</summary>
+      <ul aria-label="Past orders" className="flex flex-col divide-y divide-line border-t border-line">
+        {orders.map((o) => {
+          const books = o.items.reduce((n, i) => n + (i.quantity || 1), 0);
+          return (
+            <li key={o.id}>
+              <details>
+                <summary className="cursor-pointer px-3 py-2 text-sm">
+                  {dayAndTime(o.finishedAt)} · {books} {books === 1 ? "book" : "books"} · {euros(o.dealCents ?? o.computedCents)}
+                  {o.dealCents !== null && " (deal)"}
+                </summary>
+                <ul className={`flex flex-col gap-0.5 px-3 pb-2 ${QUIET}`}>
+                  {o.items.map((i, n) => (
+                    <li key={n} className="break-words">
+                      {i.quantity > 1 ? `${i.quantity} × ` : ""}
+                      {i.text}
+                      {i.priceCents !== null && ` — ${euros(i.priceCents)}${i.quantity > 1 ? " each" : ""}`}
+                      {!i.had && " (not got)"}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+      <p className={`px-3 py-2 ${QUIET}`}>Kept 30 days.</p>
+    </details>
+  );
+}
+
+/** An order line's amount (V38): a whole number, 1 or more; saved as it's typed. */
+function AmountBox({ item, onChange }: { item: ListItem; onChange: (patch: ListPatch) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      aria-label={`Amount of ${item.text}`}
+      title="How many copies"
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={999}
+      value={draft ?? String(item.quantity ?? 1)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const q = Number(e.target.value);
+        if (Number.isInteger(q) && q >= 1 && q <= 999 && q !== item.quantity) onChange({ edit: { id: item.id, quantity: q } });
+      }}
+      onBlur={() => setDraft(null)}
+      className="h-9 w-12 shrink-0 rounded-lg border border-line bg-background px-1 text-center tabular-nums outline-none focus:border-accent"
+    />
+  );
+}
+
+/** An order line's price per copy (V38): optional; "12,50"; saved when the box is left. */
+function PriceBox({ item, onChange }: { item: ListItem; onChange: (patch: ListPatch) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = item.priceCents === null || item.priceCents === undefined ? "" : euros(item.priceCents).replace(" €", "");
+  const commit = () => {
+    if (draft === null) return;
+    const cents = parseEuros(draft);
+    setDraft(null);
+    if (!Number.isNaN(cents) && cents !== (item.priceCents ?? null)) onChange({ edit: { id: item.id, priceCents: cents } });
+  };
+  return (
+    <span className="flex shrink-0 items-center gap-0.5 text-sm text-muted">
+      <input
+        aria-label={`Price of ${item.text}`}
+        title="Price per copy (optional)"
+        inputMode="decimal"
+        placeholder="—"
+        value={draft ?? shown}
+        onFocus={(e) => {
+          setDraft(e.currentTarget.value);
+          e.currentTarget.select();
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        className="h-9 w-[4.5rem] rounded-lg border border-line bg-background px-1.5 text-right text-base text-foreground tabular-nums outline-none focus:border-accent"
+      />
+      €
+    </span>
   );
 }
 
@@ -346,6 +520,7 @@ function ListBody({
         <p aria-label="Count">{counts(list)}</p>
         <span aria-label="Kept for">{timeLeft(list, now)}</span>
       </div>
+      {list.isOrder && <OrderTotal list={list} onChange={onChange} />}
       <Todos list={list} wide={wide} finishing={finishing} addRef={addRef} onChange={onChange} />
       <Keeping list={list} now={now} onChange={onChange} />
     </>
@@ -436,6 +611,7 @@ function PhoneList({
           <Keeping list={list} now={now} onChange={onChange} />
         </div>
       )}
+      {open && list.isOrder && <OrderTotal list={list} onChange={onChange} />}
       {open && <Todos list={list} wide={false} finishing={finishing} addRef={addRef} onChange={onChange} />}
     </section>
   );
@@ -455,7 +631,7 @@ function FitTextarea({ inputRef, ...props }: React.TextareaHTMLAttributes<HTMLTe
 }
 
 /** "Add a to-do": one thing at a time; Enter or Add puts it at the end of the list. */
-function AddBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLTextAreaElement | null>; onAdd: (text: string) => void }) {
+function AddBox({ inputRef, onAdd, placeholder = "Add a to-do…" }: { inputRef: React.RefObject<HTMLTextAreaElement | null>; onAdd: (text: string) => void; placeholder?: string }) {
   const [text, setText] = useState("");
   const add = () => {
     if (!text.trim()) return;
@@ -468,7 +644,7 @@ function AddBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLTextAreaEle
       <FitTextarea
         inputRef={inputRef}
         aria-label="Add a to-do"
-        placeholder="Add a to-do…"
+        placeholder={placeholder}
         value={text}
         enterKeyHint="done"
         onChange={(e) => setText(noBreaks(e.target.value))}
@@ -492,7 +668,22 @@ function AddBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLTextAreaEle
  * seconds before it goes to Done. ⋯ (computer) or a long press (phone) opens it
  * for editing: change the text, or delete it.
  */
-function TodoRow({ item, wide, ticking, onTick, onChange }: { item: ListItem; wide: boolean; ticking: boolean; onTick: (on: boolean) => void; onChange: (patch: ListPatch) => void }) {
+function TodoRow({
+  item,
+  wide,
+  order = false,
+  ticking,
+  onTick,
+  onChange,
+}: {
+  item: ListItem;
+  wide: boolean;
+  /** In an order list (V38): the amount and price per copy beside the text; "We have" isn't crossed out. */
+  order?: boolean;
+  ticking: boolean;
+  onTick: (on: boolean) => void;
+  onChange: (patch: ListPatch) => void;
+}) {
   const [editing, setEditing] = useState<string | null>(null);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const done = Boolean(item.doneAt);
@@ -563,8 +754,17 @@ function TodoRow({ item, wide, ticking, onTick, onChange }: { item: ListItem; wi
       {ticking && <span aria-hidden className="absolute inset-y-0 left-0 animate-fill bg-danger/20" />}
       <label className="relative flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 pl-3">
         <input type="checkbox" checked={checked} onChange={(e) => onTick(e.target.checked)} className="size-5.5 shrink-0 accent-accent" />
-        <span className={`min-w-0 text-base break-words ${checked ? "text-muted line-through" : ""}`}>{item.text}</span>
+        <span className={`min-w-0 text-base break-words ${ticking || (done && !order) ? "text-muted line-through" : ""}`}>{item.text}</span>
       </label>
+      {order && (
+        <span className="relative flex shrink-0 items-center gap-1.5">
+          <AmountBox item={item} onChange={onChange} />
+          <span aria-hidden className="text-sm text-muted">
+            ×
+          </span>
+          <PriceBox item={item} onChange={onChange} />
+        </span>
+      )}
       {wide ? (
         <button
           type="button"
@@ -612,6 +812,10 @@ function Keeping({ list, now, onChange }: { list: QuickList; now: number; onChan
       <label className="flex h-9 cursor-pointer items-center gap-1.5 text-muted">
         <input type="checkbox" checked={keptForever(list)} onChange={(e) => onChange({ keepForever: e.target.checked })} className="size-4.5 accent-accent" />
         Don&apos;t expire
+      </label>
+      <label className="flex h-9 cursor-pointer items-center gap-1.5 text-muted" title="One customer's order: amounts, prices, a total, and Order finished">
+        <input type="checkbox" checked={Boolean(list.isOrder)} onChange={(e) => onChange({ order: e.target.checked })} className="size-4.5 accent-accent" />
+        Order list
       </label>
       <button
         type="button"

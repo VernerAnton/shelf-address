@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPatch, carryTicks, expiresAt, firstPosition, inOrder, lastPosition, itemsOf, keptForever, newList, oneLine, positionFor, split } from "./quick-lists-model";
+import { applyPatch, carryTicks, computedCents, euros, expiresAt, FOREVER, firstPosition, inOrder, lastPosition, parseEuros, totalCents, itemsOf, keptForever, newList, oneLine, positionFor, split } from "./quick-lists-model";
 
 const T0 = "2026-12-05T10:00:00.000Z";
 const T1 = "2026-12-05T11:00:00.000Z";
@@ -129,5 +129,76 @@ describe("order (V36)", () => {
   it("a moved position is kept by applyPatch", () => {
     expect(applyPatch(newList("list-0001", T0), { position: 1.5 }, T1).position).toBe(1.5);
     expect(() => applyPatch(newList("list-0001", T0), { position: Number.NaN }, T1)).toThrow();
+  });
+});
+
+describe("order lists (V38)", () => {
+  const order = () => {
+    let l = applyPatch(newList("list-0001", T0, "Kirjasto"), { order: true }, T0);
+    l = applyPatch(l, { add: { id: "item-0001", text: "Kalevala" } }, T0);
+    l = applyPatch(l, { add: { id: "item-0002", text: "Seitsemän veljestä" } }, T0);
+    l = applyPatch(l, { add: { id: "item-0003", text: "Ilman hintaa" } }, T0);
+    l = applyPatch(l, { edit: { id: "item-0001", quantity: 3, priceCents: 500 } }, T0);
+    l = applyPatch(l, { edit: { id: "item-0002", priceCents: 1250 } }, T0);
+    return l;
+  };
+
+  it("turning it on: an order list, and it doesn't expire", () => {
+    const l = order();
+    expect(l.isOrder).toBe(true);
+    expect(l.keepUntil).toBe(FOREVER);
+  });
+
+  it("prices are per copy: the total is amount × price over every book; no price counts nothing", () => {
+    const l = order();
+    expect(computedCents(l.items)).toBe(3 * 500 + 1250);
+    // Got or not, a book is in the order.
+    expect(computedCents(applyPatch(l, { done: { id: "item-0001", done: true } }, T1).items)).toBe(2750);
+  });
+
+  it("a deal price is what's paid; null goes back to the calculated total", () => {
+    const deal = applyPatch(order(), { dealCents: 2000 }, T1);
+    expect(totalCents(deal)).toBe(2000);
+    expect(totalCents(applyPatch(deal, { dealCents: null }, T1))).toBe(2750);
+  });
+
+  it("amounts and prices are checked", () => {
+    expect(() => applyPatch(order(), { edit: { id: "item-0001", quantity: 0 } }, T1)).toThrow(/amount/);
+    expect(() => applyPatch(order(), { edit: { id: "item-0001", quantity: 1.5 } }, T1)).toThrow(/amount/);
+    expect(() => applyPatch(order(), { edit: { id: "item-0001", priceCents: -1 } }, T1)).toThrow(/price/);
+    expect(applyPatch(order(), { edit: { id: "item-0001", priceCents: null } }, T1).items[0].priceCents).toBeNull();
+  });
+
+  it("Order finished: the books go to Past orders as they were, the list stays, empty", () => {
+    let l = applyPatch(order(), { done: { id: "item-0002", done: true } }, T1);
+    l = applyPatch(l, { dealCents: 2500 }, T1);
+    const done = applyPatch(l, { finishOrder: { id: "order-0001" } }, T2);
+    expect(done.items).toEqual([]);
+    expect(done.dealCents).toBeNull();
+    expect(done.title).toBe("Kirjasto");
+    expect(done.isOrder).toBe(true);
+    expect(done.pastOrders).toHaveLength(1);
+    const past = done.pastOrders[0];
+    expect(past).toMatchObject({ id: "order-0001", finishedAt: T2, computedCents: 2750, dealCents: 2500 });
+    expect(past.items.map((i) => `${i.quantity}×${i.text}:${i.priceCents}:${i.had}`)).toEqual(["3×Kalevala:500:false", "1×Ilman hintaa:null:false", "1×Seitsemän veljestä:1250:true"]);
+  });
+
+  it("Order finished sent twice (no signal, retried): the second clears nothing added since", () => {
+    let l = applyPatch(order(), { finishOrder: { id: "order-0001" } }, T1);
+    l = applyPatch(l, { add: { id: "item-0009", text: "Uusi tilaus" } }, T1);
+    l = applyPatch(l, { finishOrder: { id: "order-0001" } }, T2);
+    expect(l.items.map((i) => i.text)).toEqual(["Uusi tilaus"]);
+    expect(l.pastOrders).toHaveLength(1);
+  });
+
+  it("prices the Finnish way, and typed either way", () => {
+    expect(euros(1250)).toBe("12,50 €");
+    expect(euros(123456)).toBe("1 234,56 €");
+    expect(parseEuros("12,50")).toBe(1250);
+    expect(parseEuros("12.5 €")).toBe(1250);
+    expect(parseEuros("7")).toBe(700);
+    expect(parseEuros("  ")).toBeNull();
+    expect(parseEuros("kymppi")).toBeNaN();
+    expect(parseEuros("1,234")).toBeNaN();
   });
 });

@@ -199,7 +199,7 @@ const t = suite();
   // Choosing the model on the phone (V33.4): kept per phone, and only models on the server's list.
   const pick = page.getByLabel("AI model");
   check("model choice: Gemini by default", await visible(pick) && (await pick.inputValue()) === "");
-  check("…Grok 4.20 isn't offered any more (V33.5)", (await pick.locator("option").allInnerTexts()).every((o) => !/Grok/.test(o)));
+  check("…Grok 4.20 isn't offered any more (V33.5)", (await pick.locator("option").allInnerTexts()).every((o) => !/Grok 4\.20/.test(o)));
   await pick.selectOption({ label: "Gemini 3.8 Flash · standard" });
   await startOver();
   await take(await cover(page, PHONE_TEXT));

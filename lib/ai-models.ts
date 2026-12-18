@@ -20,16 +20,29 @@
  * third of the price. On a book it stops part-way on (one did, every time),
  * the server reads it again with 3.8 Flash · Nitro (FALLBACK_MODEL), which
  * read that book in full.
+ *
+ * V38.2: Google's copyright filter ("RECITATION") stopped two books part-way —
+ * Flash-Lite and then 3.8 Flash, both Gemini, at the same word. A model from
+ * another company reads such a book instead: Grok 4.3 (OTHER_FALLBACK), the
+ * Grok whose thinking can be off — fastest and cheapest of them. It's on the
+ * phone's list too, to pick for a book Gemini won't read.
  */
 export const AI_MODELS = [
   { id: "google/gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite · no thinking", thinking: "none" },
   { id: "google/gemini-3.8-flash:nitro", label: "Gemini 3.8 Flash · Nitro", thinking: "low" },
   { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash · standard", thinking: "low" },
   { id: "google/gemini-3.6-flash", label: "Gemini 3.6 Flash · minimal thinking", thinking: "minimal" },
+  { id: "x-ai/grok-4.3", label: "Grok 4.3 · no thinking (not Google)", thinking: "none" },
 ] as const;
 
 /** Reads again when a model stops part-way with an error (V33.8); also BookOps' model (V33.9). */
 export const FALLBACK_MODEL = "google/gemini-3.8-flash:nitro";
+
+/** Not Google (V38.2): reads when Google's filters stop Gemini, and when the Gemini fallback fails too. */
+export const OTHER_FALLBACK = "x-ai/grok-4.3";
+
+/** Google's own refusals: every Gemini stops the same way on that book, so another Gemini won't help. */
+export const GOOGLE_REFUSALS = ["RECITATION", "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"];
 
 export const DEFAULT_MODEL: string = AI_MODELS[0].id;
 

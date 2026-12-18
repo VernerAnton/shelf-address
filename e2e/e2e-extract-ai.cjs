@@ -228,6 +228,17 @@ const t = suite();
   const pair = (await ai()).requests.slice(-2).map((r) => r.model);
   check("…first Flash-Lite, then 3.8 Flash · Nitro", JSON.stringify(pair) === JSON.stringify(["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash:nitro"]), JSON.stringify(pair));
   check("…and the phone says so", await visible(page.getByText(/Gemini 3\.1 Flash-Lite · no thinking stopped part-way with an error, so Gemini 3\.8 Flash · Nitro read it instead/)));
+  // Google's copyright filter (V38.2) stops every Gemini at the same word: straight to Grok, not another Gemini.
+  await ai("recitation");
+  await startOver();
+  await take(await cover(page, PHONE_TEXT));
+  check("Google's copyright stop: read in full anyway", await page.waitForFunction(() => /miljoona kappaletta/.test(document.querySelector("textarea")?.value ?? ""), null, { timeout: 30000 }).then(() => true, () => false));
+  const recited = (await ai()).requests.slice(-2);
+  check("…first Flash-Lite, then straight to Grok 4.3 (not another Gemini)", JSON.stringify(recited.map((r) => r.model)) === JSON.stringify(["google/gemini-3.1-flash-lite", "x-ai/grok-4.3"]), JSON.stringify(recited.map((r) => r.model)));
+  check("…Grok asked with thinking off", recited[1].reasoning && recited[1].reasoning.effort === "none", JSON.stringify(recited[1].reasoning));
+  check("…and the phone says so", await visible(page.getByText(/Gemini 3\.1 Flash-Lite · no thinking stopped part-way with an error, so Grok 4\.3 · no thinking \(not Google\) read it instead/)));
+  // Grok on the phone's list, to pick for a book Gemini won't read.
+  check("Grok on the phone's model list", (await page.getByLabel("AI model").locator("option").allInnerTexts()).some((o) => /Grok 4\.3/.test(o)));
   await ai("nonone");
   await startOver();
   await take(await cover(page, PHONE_TEXT));

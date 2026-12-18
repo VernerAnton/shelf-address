@@ -1150,3 +1150,20 @@ phones; before anything is taken for the book).
   over show as for a text; Start over keeps it in Earlier texts ("Front
   cover only").
 - Suite: e2e/e2e-cover-only.cjs.
+
+## 44. Grok steps in when Google refuses (V38.2).
+
+Two books stopped part-way: Google's copyright filter ("RECITATION") cut
+Flash-Lite off, and the fallback — Gemini 3.8 Flash, also Google — at the
+same word (211 characters in, every time). Now, automatically:
+
+- A Gemini stopped by Google itself (RECITATION, or its safety filters) is
+  read again by **Grok 4.3** (`OTHER_FALLBACK`, thinking off — the fastest,
+  cheapest Grok), not by another Gemini.
+- Any other part-way stop: Gemini 3.8 Flash · Nitro as before, and Grok if
+  that fails too.
+- The phone says which model read it ("…stopped part-way with an error, so
+  Grok 4.3 · no thinking (not Google) read it instead"). Grok is also on the
+  phone's model list (under Report a problem), to pick for a book.
+- The test stand-in has a `recitation` mode (every Gemini refuses, Grok
+  reads); `cutoff` is now a plain error, the 3.8 path.

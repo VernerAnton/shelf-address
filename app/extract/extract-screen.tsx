@@ -28,6 +28,8 @@ type Current = {
   isbnSource?: IsbnSource | null;
   /** A second ISBN, for books that print two (V34.5). */
   isbn2?: string | null;
+  /** Started with "Take a photo of the front cover" (V38.1): kept for the computer even with no text. */
+  coverOnly?: boolean;
 };
 /**
  * Every text this phone has read, kept on the phone for 7 days (§28) so Start
@@ -331,6 +333,7 @@ async function readWithAi(jpeg: Blob, textId: string, model: string): Promise<Ai
 export function ExtractScreen() {
   const photoRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
+  const coverOnlyRef = useRef<HTMLInputElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
   const [reading, setReading] = useState(false);
@@ -441,8 +444,8 @@ export function ExtractScreen() {
 
   /** Sends the text to Saved texts (logged-in phones only), now or after typing pauses. */
   const saveSoon = (next: string, readBy: "ai" | "phone" | null, delay: number) => {
-    // A text, or at least an ISBN (V34), to save.
-    if (!next.trim() && !current.current?.isbn) return;
+    // A text, or at least an ISBN (V34) or a front cover on its own (V38.1), to save.
+    if (!next.trim() && !current.current?.isbn && !current.current?.coverOnly) return;
     const cur = ensureCurrent(readBy);
     if (!ai.loggedIn) return;
     if (pendingSave.current) clearTimeout(pendingSave.current.timer);
@@ -460,6 +463,7 @@ export function ExtractScreen() {
         isbn: isbnNow.isbn ?? null,
         isbnSource: isbnNow.isbnSource ?? null,
         isbn2: isbnNow.isbn2 ?? null,
+        cover: Boolean(isbnNow.coverOnly),
       })
         .then(syncTexts)
         .then((result) => {
@@ -689,7 +693,8 @@ export function ExtractScreen() {
     try {
       await queueCover(cur.id, await forCover(file));
       // Taken while the AI reads the back (V30): it waits for the text, which the server needs first.
-      if (readingNow.current || !text.trim()) {
+      // A front cover on its own (V38.1) has its (empty) text saved already, or on its way.
+      if (readingNow.current || (!text.trim() && !current.current?.coverOnly)) {
         coverHeld.current = true;
         setCover("held");
         return;
@@ -707,6 +712,30 @@ export function ExtractScreen() {
       setNote({ kind: "error", text: "Couldn't use that photo of the front cover. Try again." });
     } finally {
       if (coverRef.current) coverRef.current.value = "";
+    }
+  };
+
+  /**
+   * Just the front cover (V38.1): for books where only the cover picture is
+   * needed. It's a saved text of its own — empty, with the cover — on the
+   * computer; a photo of the back can still follow for the same book.
+   */
+  const onCoverOnly = async (file: File | undefined) => {
+    if (!file) return;
+    const cur = { ...ensureCurrent(null), coverOnly: true };
+    current.current = cur;
+    void kvSet(CURRENT_KEY, cur);
+    setCover("saving");
+    try {
+      await queueCover(cur.id, await forCover(file));
+      // The (empty) text goes first — the server needs it — and the cover follows it up.
+      coverHeld.current = true;
+      saveSoon(latestText.current, null, 0);
+    } catch {
+      setCover(null);
+      setNote({ kind: "error", text: "Couldn't use that photo of the front cover. Try again." });
+    } finally {
+      if (coverOnlyRef.current) coverOnlyRef.current.value = "";
     }
   };
 
@@ -753,7 +782,7 @@ export function ExtractScreen() {
     }
     let list = earlier;
     const cur = current.current;
-    if (text.trim() || cur?.isbn) {
+    if (text.trim() || cur?.isbn || cur?.coverOnly) {
       const entry: Earlier = {
         id: cur?.id ?? crypto.randomUUID(),
         text: text.trim(),
@@ -885,6 +914,16 @@ export function ExtractScreen() {
         onChange={(e) => void onCover(e.target.files?.[0])}
       />
       <input
+        ref={coverOnlyRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only"
+        aria-label="Front cover only photo"
+        tabIndex={-1}
+        onChange={(e) => void onCoverOnly(e.target.files?.[0])}
+      />
+      <input
         ref={isbnRef}
         type="file"
         accept="image/*"
@@ -894,6 +933,13 @@ export function ExtractScreen() {
         tabIndex={-1}
         onChange={(e) => void onIsbnPhoto(e.target.files?.[0])}
       />
+      {/* Just the front cover (V38.1), for books that need only the cover picture — before anything else. */}
+      {!has && !reading && !cover && ai.loggedIn && (
+        <button type="button" onClick={() => coverOnlyRef.current?.click()} className={`${button} h-14 gap-2 border border-line bg-surface text-lg`}>
+          <CameraIcon className="size-6" />
+          Take a photo of the front cover
+        </button>
+      )}
       {/* "Add another photo" is gone (V34): nobody used it. Once there's a text, the ISBN row takes its place. */}
       {(!has || reading) && (
         <button
@@ -935,7 +981,7 @@ export function ExtractScreen() {
           )}
         </section>
       )}
-      {has && (
+      {(has || cover) && (
         <button type="button" disabled={reading} onClick={startOver} className={`${button} bg-accent text-accent-contrast`}>
           Start over
         </button>
@@ -982,7 +1028,7 @@ export function ExtractScreen() {
       )}
 
       {/* Offered while the AI reads too, so the wait isn't wasted (V30). */}
-      {(has || reading) && ai.loggedIn && (
+      {(has || reading || cover) && ai.loggedIn && (
         <section aria-label="Front cover" className="flex flex-col gap-1">
           <button
             type="button"
@@ -1133,7 +1179,7 @@ export function ExtractScreen() {
                         <span>{when(e.createdAt)}</span>
                         {e.cover === "saved" && <span>front cover ✓</span>}
                       </span>
-                      <span className="line-clamp-2 text-sm">{e.text.replace(/\s+/g, " ").slice(0, 90)}</span>
+                      <span className="line-clamp-2 text-sm">{e.text.replace(/\s+/g, " ").slice(0, 90) || (e.cover ? "Front cover only" : "")}</span>
                     </button>
                   </li>
                 ))}

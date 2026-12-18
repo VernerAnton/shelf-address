@@ -19,6 +19,8 @@ export type OutgoingText = {
   isbnSource?: "barcode" | "ai" | "typed" | null;
   /** A second ISBN, for books that print two (V34.5). */
   isbn2?: string | null;
+  /** A front cover on its own is coming (V38.1): kept even with no text. */
+  cover?: boolean;
 };
 export type SyncResult = "saved" | "waiting" | "loggedout" | "editedOnComputer";
 

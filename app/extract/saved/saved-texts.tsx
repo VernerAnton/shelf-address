@@ -215,7 +215,7 @@ export function SavedTexts() {
             <span>{when(t.createdAt)}</span>
             <span>{t.doneAt ? "✓ Done" : t.source === "phone" ? "Read by phone — check" : "AI"}</span>
           </span>
-          <span className="line-clamp-2 text-sm">{firstWords(t.text) || (t.isbn ? `ISBN ${formatIsbn(t.isbn)}` : "")}</span>
+          <span className="line-clamp-2 text-sm">{firstWords(t.text) || (t.isbn ? `ISBN ${formatIsbn(t.isbn)}` : t.coverAt ? "Front cover only" : "")}</span>
         </span>
       </button>
     </li>

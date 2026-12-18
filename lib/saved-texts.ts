@@ -145,7 +145,7 @@ function validIsbn(raw: unknown): { isbn: string | null; source: string | null }
 
 export async function saveText(
   id: string,
-  body: { text?: unknown; source?: unknown; createdAt?: unknown; updatedAt?: unknown; isbn?: unknown; isbnSource?: unknown; isbn2?: unknown },
+  body: { text?: unknown; source?: unknown; createdAt?: unknown; updatedAt?: unknown; isbn?: unknown; isbnSource?: unknown; isbn2?: unknown; cover?: unknown },
 ): Promise<SaveResult> {
   validId(id);
   if (typeof body.text !== "string") throw new SavedTextError("Bad text.");
@@ -155,9 +155,9 @@ export async function saveText(
   const createdAt = body.createdAt === undefined ? updatedAt : validTime(body.createdAt);
   const db = await getDb();
   const existing = await db
-    .prepare("SELECT updated_at, edited_on_computer_at FROM saved_texts WHERE id = ?")
+    .prepare("SELECT updated_at, edited_on_computer_at, cover_key FROM saved_texts WHERE id = ?")
     .bind(id)
-    .first<{ updated_at: string; edited_on_computer_at: string | null }>();
+    .first<{ updated_at: string; edited_on_computer_at: string | null; cover_key: string | null }>();
   const { isbn } = validIsbn(body.isbn);
   // The second only alongside a first, and only if it's another book number (V34.5).
   const second = validIsbn(body.isbn2).isbn;
@@ -171,7 +171,8 @@ export async function saveText(
   if (existing && existing.updated_at > updatedAt) return "older";
   const text = body.text.trim();
   // Nothing at all: gone. Just an ISBN (photographed before, or without, the back): kept (V34).
-  if (!text && !isbn) {
+  // Just a front cover ("Take a photo of the front cover", V38.1) — coming, or already here: kept.
+  if (!text && !isbn && body.cover !== true && !existing?.cover_key) {
     await removeTexts([id]);
     return "saved";
   }

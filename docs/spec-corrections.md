@@ -1134,3 +1134,19 @@ A list can be one customer's order — another shop, a library — with the
 - Migration 0018: `quick_lists.is_order`, `deal_cents`;
   `quick_list_items.quantity`, `price_cents`; `quick_list_orders`. Suite:
   e2e/e2e-orders.cjs.
+
+## 43. Just the front cover (V38.1).
+
+Some books need only their cover picture. Extract on the phone has **Take a
+photo of the front cover** above **Take a photo of the text** (logged-in
+phones; before anything is taken for the book).
+
+- It's a saved text of its own: no text, the cover — kept on the server
+  (until now an empty text was dropped unless it had an ISBN; the phone now
+  says a cover is coming, and an entry that has one is kept). The computer
+  lists it as "Front cover only", with the cover to copy or download.
+- A photo of the back can still follow for the same book: same saved text,
+  words and cover together. The front cover section (to retake it) and Start
+  over show as for a text; Start over keeps it in Earlier texts ("Front
+  cover only").
+- Suite: e2e/e2e-cover-only.cjs.

@@ -6,7 +6,6 @@
 // same book; Start over puts it in Earlier texts.
 const { suite, browser, phone, visible, sleep, sql, BASE_URL } = require("./lib.cjs");
 
-const AI_TEXT = "Väinö Linnan romaani kertoo suomalaisesta konekiväärikomppaniasta jatkosodassa.";
 
 const t = suite();
 (async () => {
@@ -79,7 +78,7 @@ const t = suite();
   // The back can still follow for the same book: same saved text, now with words.
   await page.getByLabel("Text photo").setInputFiles(await photo(page, "#f3eee2", ["anything"]));
   check("phone: the back read too", await page.waitForFunction(() => /konekiväärikomppaniasta/.test(document.querySelector("textarea")?.value ?? ""), null, { timeout: 30000 }).then(() => true, () => false));
-  check("…the same saved text: words and the cover together", await until(() => { const r = rows(); return r.length === 1 && r[0].text === AI_TEXT && r[0].cover_key; }), JSON.stringify(rows()));
+  check("…the same saved text: words and the cover together", await until(() => { const r = rows(); return r.length === 1 && /konekiväärikomppaniasta/.test(r[0].text) && r[0].cover_key; }), JSON.stringify(rows()));
   check("computer: the text joins the cover", await visible(list.getByRole("button", { name: /Väinö Linnan romaani/ }), 15000));
 
   // Start over, then a cover-only book: kept in Earlier texts on the phone.

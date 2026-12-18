@@ -12,7 +12,8 @@
 //                                          length: stops early, out of room; delay: 3 s;
 //                                          picky: refuses the reasoning setting;
 //                                          nonone: refuses only effort "none";
-//                                          cutoff: stops part-way with an error, all but the default)
+//                                          cutoff: stops part-way with an error, all but the default;
+//                                          recitation: Google's copyright stop, every Gemini — Grok reads)
 //   GET  /__ai                             the requests it got (model, prompt, image size)
 // BookOps asks the same stand-in (x-title "Shelf-Address BookOps") and gets JSON back:
 //   POST /__ai?book=plain|isbn|badisbn|garbage   what it "reads" next (default plain:
@@ -125,6 +126,14 @@ async function chat(req, res) {
   if (aiMode === "cutoff" && body.model !== "google/gemini-3.8-flash:nitro") {
     return json(res, 200, {
       model: body.model,
+      provider: "Google AI Studio",
+      choices: [{ finish_reason: "error", native_finish_reason: "OTHER", error: { message: "Model stopped", code: 502 }, message: { role: "assistant", content: AI_TEXT.split(" ").slice(0, 6).join(" ") } }],
+    });
+  }
+  // Google's copyright filter (V38.2): every Gemini stops at the same word; another company's model reads it.
+  if (aiMode === "recitation" && body.model.startsWith("google/")) {
+    return json(res, 200, {
+      model: body.model.replace(":nitro", ""),
       provider: "Google AI Studio",
       choices: [{ finish_reason: "error", native_finish_reason: "RECITATION", error: { message: "Model stopped: recitation", code: 502 }, message: { role: "assistant", content: AI_TEXT.split(" ").slice(0, 6).join(" ") } }],
     });

@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { getDb, getEnv } from "@/lib/cloudflare";
 import { tidyAiText } from "@/lib/extract-text";
-import { FALLBACK_MODEL, isAllowedModel, leastThinking } from "@/lib/ai-models";
+import { FALLBACK_MODEL, GOOGLE_REFUSALS, isAllowedModel, leastThinking, OTHER_FALLBACK } from "@/lib/ai-models";
 
 /**
  * Extract's AI reading (docs/spec-corrections.md §23): a back-cover photo is
@@ -197,10 +197,18 @@ const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v :
  */
 export async function readWithAi(photo: ArrayBuffer, type: string, chosen?: string | null): Promise<{ text: string; details: AiDetails }> {
   const first = await readOnce(photo, type, chosen);
-  if (first.details.finishReason !== "error" || first.details.requested === FALLBACK_MODEL) return first;
-  const second = await readOnce(photo, type, FALLBACK_MODEL);
+  if (first.details.finishReason !== "error") return first;
   const d = first.details;
-  return { ...second, details: { ...second.details, retriedFrom: { model: d.requested ?? d.model, error: d.error ?? null, nativeFinishReason: d.nativeFinishReason ?? null, ms: d.ms } } };
+  const asked = d.requested ?? d.model;
+  if (asked === OTHER_FALLBACK) return first;
+  // Stopped part-way with an error (V33.8): read again — with another Gemini, unless Google itself refused
+  // (its copyright filter, V38.2: every Gemini stops at the same word), or that was the Gemini fallback already.
+  const googleRefused = GOOGLE_REFUSALS.includes(String(d.nativeFinishReason ?? "").toUpperCase());
+  const next = googleRefused || asked === FALLBACK_MODEL ? OTHER_FALLBACK : FALLBACK_MODEL;
+  let second = await readOnce(photo, type, next);
+  // The Gemini fallback failed too: the one that isn't Google, last.
+  if (second.details.finishReason === "error" && next !== OTHER_FALLBACK) second = await readOnce(photo, type, OTHER_FALLBACK);
+  return { ...second, details: { ...second.details, retriedFrom: { model: asked, error: d.error ?? null, nativeFinishReason: d.nativeFinishReason ?? null, ms: d.ms } } };
 }
 
 async function readOnce(photo: ArrayBuffer, type: string, chosen?: string | null): Promise<{ text: string; details: AiDetails }> {

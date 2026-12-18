@@ -1134,3 +1134,36 @@ A list can be one customer's order — another shop, a library — with the
 - Migration 0018: `quick_lists.is_order`, `deal_cents`;
   `quick_list_items.quantity`, `price_cents`; `quick_list_orders`. Suite:
   e2e/e2e-orders.cjs.
+
+## 43. Just the front cover (V38.1).
+
+Some books need only their cover picture. Extract on the phone has **Take a
+photo of the front cover** above **Take a photo of the text** (logged-in
+phones; before anything is taken for the book).
+
+- It's a saved text of its own: no text, the cover — kept on the server
+  (until now an empty text was dropped unless it had an ISBN; the phone now
+  says a cover is coming, and an entry that has one is kept). The computer
+  lists it as "Front cover only", with the cover to copy or download.
+- A photo of the back can still follow for the same book: same saved text,
+  words and cover together. The front cover section (to retake it) and Start
+  over show as for a text; Start over keeps it in Earlier texts ("Front
+  cover only").
+- Suite: e2e/e2e-cover-only.cjs.
+
+## 44. Grok steps in when Google refuses (V38.2).
+
+Two books stopped part-way: Google's copyright filter ("RECITATION") cut
+Flash-Lite off, and the fallback — Gemini 3.8 Flash, also Google — at the
+same word (211 characters in, every time). Now, automatically:
+
+- A Gemini stopped by Google itself (RECITATION, or its safety filters) is
+  read again by **Grok 4.3** (`OTHER_FALLBACK`, thinking off — the fastest,
+  cheapest Grok), not by another Gemini.
+- Any other part-way stop: Gemini 3.8 Flash · Nitro as before, and Grok if
+  that fails too.
+- The phone says which model read it ("…stopped part-way with an error, so
+  Grok 4.3 · no thinking (not Google) read it instead"). Grok is also on the
+  phone's model list (under Report a problem), to pick for a book.
+- The test stand-in has a `recitation` mode (every Gemini refuses, Grok
+  reads); `cutoff` is now a plain error, the 3.8 path.
